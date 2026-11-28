@@ -94,7 +94,8 @@
 // asking for one only when the roll has none. While a sync holds the workbook
 // the answer is queued on 99b's retry queue like a sign-in is.
 //
-// THE SELF-SERVE PAGE (`?mode=lists`) takes a name, an email and ticks. The
+// THE SELF-SERVE PAGE (`?mode=lists`) takes a name, an email and ticks
+// (`&list=tai-chi` ticks one ahead of time, for a website or email button). The
 // person is matched to Member_Roll ON THE SERVER and the match is never shown
 // (the page says "check your email" whoever you are, so it cannot be used to
 // find out who is a member), and nobody is added until they press the button
@@ -1452,6 +1453,27 @@ function matchMemberForLists_(name, email) {
   }
 }
 
+/**
+ * Which lists a `?mode=lists&list=…` link ticks ahead of time. The website and
+ * the Weekly Update carry ONE fixed link per list ("Join the T'ai Chi list"),
+ * and a person who pressed that button should not have to find T'ai Chi again
+ * among the ticks. `list` is one name or several, comma-separated, each
+ * matched loosely against a list's address (`interest-tai-chi`), its address
+ * without the `interest-` prefix (`tai-chi`) or its name's slug, so a link
+ * keeps working when staff rename the list's label. A word that matches
+ * nothing is ignored, and the person can still untick anything: this only
+ * saves a tap, it never joins anybody.
+ */
+function groupListPreselect(lists, wanted) {
+  const words = String(wanted || '').split(',').map(groupSlug_).filter(w => w && w !== 'group');
+  if (!words.length) return [];
+  return (lists || []).filter(l => {
+    const local = normalizeGroupEmail_(l.group).split('@')[0];
+    const keys = [local, local.replace(/^interest-/, ''), groupSlug_(l.label)];
+    return words.some(w => keys.indexOf(w) !== -1);
+  }).map(l => l.group);
+}
+
 /** What the page is drawn from — the lists, and a confirmation when the link carries one. */
 function groupListsPageContext(params) {
   const p = params || {};
@@ -1470,6 +1492,7 @@ function groupListsPageContext(params) {
     token: valid ? String(p.t || '') : '',
     chosen: valid ? (pending.g || []).map(g => labels[g] || g) : [],
     lists: lists,
+    preselected: confirming ? [] : groupListPreselect(lists, p.list),
     centerName: typeof CENTER_NAME === 'string' ? CENTER_NAME : ''
   };
 }
@@ -1652,7 +1675,7 @@ function buildGroupListsHtml(context) {
     const ticks = [];
     CTX.lists.forEach(function (l) {
       const row = el('label', '', 'tick'); const cb = document.createElement('input'); cb.type = 'checkbox';
-      cb.value = l.group; row.appendChild(cb); row.appendChild(el('span', l.label)); m.appendChild(row); ticks.push(cb);
+      cb.value = l.group; cb.checked = (CTX.preselected || []).indexOf(l.group) !== -1; row.appendChild(cb); row.appendChild(el('span', l.label)); m.appendChild(row); ticks.push(cb);
     });
     const msg = el('p', '', 'msg');
     const b = el('button', 'Send me the confirmation');

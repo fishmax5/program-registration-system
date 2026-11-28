@@ -80,7 +80,7 @@ vm.runInContext(src + `
   edit: handleGroupRequestsEdit, answer: applyInterestAnswer, doorInfo: emailGroupsDoorInfo,
   ensure: ensureEmailGroupsTabs_, requests: readGroupRequests_, groups: readEmailGroups_,
   listsRequest: groupListsRequest, listsConfirm: groupListsConfirm, listsCtx: groupListsPageContext,
-  listsHtml: buildGroupListsHtml, start: startApplyGroupChanges_, HEADERS: HEADERS, SHEET_NAMES: SHEET_NAMES,
+  listsHtml: buildGroupListsHtml, preselect: groupListPreselect, start: startApplyGroupChanges_, HEADERS: HEADERS, SHEET_NAMES: SHEET_NAMES,
   DOOR_ROUTES: DOOR_ROUTES, retry: applyQueuedOptimisticWrite
 };
 log = function () {};
@@ -362,5 +362,17 @@ const html = g.listsHtml({ mode: 'ask', lists: [{ group: 'a@b', label: '</script
 const script = html.split('<script>')[1].split('</script>')[0];
 new vm.Script(script);
 assert.ok(!html.includes('</script><b>'), 'a label cannot end the page');
+
+// A "Join the T'ai Chi list" link ticks that list ahead of time, and only that one.
+const twoLists = [{ group: 'interest-tai-chi@nhsc.org', label: "T'ai Chi" }, { group: 'interest-art@nhsc.org', label: 'Art' }];
+eq(g.preselect(twoLists, 'tai-chi'), ['interest-tai-chi@nhsc.org'], 'matched without the interest- prefix');
+eq(g.preselect(twoLists, 'interest-art'), ['interest-art@nhsc.org'], 'matched on the address');
+eq(g.preselect(twoLists, "T'ai Chi, ART"), ['interest-tai-chi@nhsc.org', 'interest-art@nhsc.org'], 'several, by name');
+eq(g.preselect(twoLists, 'knitting'), [], 'a word that matches nothing ticks nothing');
+eq(g.preselect(twoLists, ''), [], 'no list word, no ticks');
+eq(g.listsCtx({ c: link[1], t: link[2], list: 'art' }).preselected, [], 'a confirmation page ticks nothing');
+const preHtml = g.listsHtml({ mode: 'ask', lists: twoLists, preselected: ['interest-art@nhsc.org'] });
+new vm.Script(preHtml.split('<script>')[1].split('</script>')[0]);
+assert.ok(preHtml.includes('CTX.preselected'), 'the page ticks what the link asked for');
 
 console.log('email_groups: all passed');
