@@ -18,8 +18,15 @@
 // HOW A WEEK IS COUNTED. By the program's own DATES, not by the calendar's
 // repeat rule. A rule is split by "this and following" edits, a make-up date
 // is a one-off event, and an imported series has no readable rule at all. The
-// dates on the session table (past and upcoming) plus the events in the sync
-// window are the program, whatever produced them.
+// dates on the session table (past and upcoming), the events in the sync
+// window, AND every later date of a run still going at the window's end are
+// the program, whatever produced them. The sync window is a registration
+// horizon, not the length of a course: a Mon/Fri course of ten weeks that
+// crossed it read "Week 1 of 7" until its last three weeks came into reach
+// (Bingocise, Nov 2026). So the count reads on past the window
+// (addSeriesDatesBeyondWindow_) until the run has visibly ended. Only the
+// COUNT reads that far: labels are still written inside the window, and
+// sessions, forms and rosters keep the window they always had.
 //   • A week is a Monday-to-Sunday week that holds at least one session, so a
 //     twice-weekly course is "Week 1" on both days.
 //   • A CANCELLATION keeps its number. Staff cancel by renaming the event
@@ -73,6 +80,14 @@ const SERIES_WEEK_MAX_RUN_WEEKS = 26;
 // ticked: "Advanced Stitch Club", "Walking Club", "Mah Jongg Open Play" were
 // Grouped with the box clear and were numbered. Read as ongoing.
 const SERIES_WEEK_ONGOING_TITLE_REGEX = /\bclub\b|\b(?:open|free)\s*play\b|\bdrop[-\s]?in\b/i;
+// How far ONE read past the sync window reaches when a run is still going at
+// its end. Not a limit on the count: the read is repeated, a step at a time,
+// until a whole SERIES_WEEK_RUN_GAP_DAYS passes with no date (the run is over)
+// or the run is past SERIES_WEEK_MAX_RUN_WEEKS (not a course, so no number
+// either way). A course is at most 26 numbered weeks with gaps under 35 days,
+// so that is three steps at the very most; the step cap only guards the loop.
+const SERIES_WEEK_LOOKAHEAD_STEP_DAYS = 365;
+const SERIES_WEEK_LOOKAHEAD_MAX_STEPS = 6;
 // Matches our label anywhere in a title, with the space before it.
 const SERIES_WEEK_LABEL_REGEX = /\s*\[\s*Week\s+\d+\s+of\s+\d+\s*\]/gi;
 
@@ -302,6 +317,78 @@ function collectGroupedSeriesPrograms_() {
   return programs;
 }
 
+/** Pure. How many weeks the LAST run of these dates holds (the run a later date would join). */
+function seriesWeekLastRunWeeks_(dateKeys) {
+  const weeks = Object.keys((dateKeys || []).reduce((acc, key) => {
+    if (key) acc[mondayOfDateKey_(key)] = true;
+    return acc;
+  }, {})).sort();
+  let count = 0;
+  for (let i = weeks.length - 1; i >= 0; i--) {
+    if (i < weeks.length - 1 && seriesWeekDayGap_(weeks[i], weeks[i + 1]) > SERIES_WEEK_RUN_GAP_DAYS) break;
+    count++;
+  }
+  return count;
+}
+
+/**
+ * Adds to each program's `dates` every later date of a run that is still going
+ * at `knownThrough` (the last moment its dates have already been read to), so
+ * "of M" counts the whole course and not the part the sync window reaches.
+ *
+ * Only a program with a date within SERIES_WEEK_RUN_GAP_DAYS of `knownThrough`
+ * is read past it: any other run has already ended, and most programs cost
+ * nothing. The read is per PROGRAM, with the calendar's own title search, so a
+ * year of a busy calendar is never loaded for one course; every hit is then
+ * matched by the same key the rest of this file uses, so a near-miss title the
+ * search returns is never counted. A title the search misses (a variant
+ * spelling folded by canonicalEventTitle_) keeps the window's count, which is
+ * what it had before. Same filters as the window read: no all-day events, no
+ * tentative titles; a CANCELLED date still counts. Never throws.
+ */
+function addSeriesDatesBeyondWindow_(programs, knownThrough) {
+  if (!programs || !knownThrough) return 0;
+  const knownKey = formatDateKey(knownThrough);
+  const reachKey = shiftDateKey_(knownKey, -SERIES_WEEK_RUN_GAP_DAYS);
+  let added = 0;
+  Object.keys(programs).forEach(key => {
+    const program = programs[key];
+    const before = Object.keys(program.dates || {}).length;
+    const last = Object.keys(program.dates || {}).sort().pop();
+    if (!last || last < reachKey) return;
+    let calendar = null;
+    try { calendar = CalendarApp.getCalendarById(program.calendarId); } catch (err) { calendar = null; }
+    if (!calendar) return;
+    let from = new Date(knownThrough.getTime());
+    for (let step = 0; step < SERIES_WEEK_LOOKAHEAD_MAX_STEPS; step++) {
+      const to = new Date(from.getTime() + SERIES_WEEK_LOOKAHEAD_STEP_DAYS * 86400000);
+      let events;
+      try {
+        events = calendar.getEvents(from, to, { search: program.title }) || [];
+      } catch (err) {
+        log(`⚠️ Could not read ${program.title} (${program.location}) past the sync window (${err}).`);
+        break;
+      }
+      events.forEach(ev => {
+        try {
+          if (ev.isAllDayEvent && ev.isAllDayEvent()) return;
+          const parsed = parseEventTitle(String(ev.getTitle() || ''));
+          if (!parsed || parsed.isTentative) return;
+          if (seriesWeekProgramKey(program.calendarId, parsed.cleanTitle) !== key) return;
+          program.dates[formatDateKey(ev.getStartTime())] = true;
+        } catch (err) { /* one unreadable event is not the whole run */ }
+      });
+      const lastNow = Object.keys(program.dates).sort().pop();
+      // Over: a whole gap's worth of this step had no date. Or too long to be a course.
+      if (shiftDateKey_(lastNow, SERIES_WEEK_RUN_GAP_DAYS) < formatDateKey(to)) break;
+      if (seriesWeekLastRunWeeks_(Object.keys(program.dates)) > SERIES_WEEK_MAX_RUN_WEEKS) break;
+      from = to;
+    }
+    added += Object.keys(program.dates).length - before;
+  });
+  return added;
+}
+
 // --- applying it ----------------------------------------------------------------
 
 /**
@@ -334,6 +421,8 @@ function applySeriesWeekLabels(options) {
         } catch (err) { /* one unreadable event is not the whole calendar */ }
       });
     });
+    // The window reaches `end`; a course running past it is counted whole.
+    addSeriesDatesBeyondWindow_(programs, end);
 
     const wanted = []; // { ev, raw, title }
     const unnumberedNotes = [];
@@ -420,6 +509,12 @@ function listSeriesWeekPrograms() {
   const programs = collectGroupedSeriesPrograms_();
   const ledger = readSeriesWeekLedger();
   const todayKey = formatDateKey(new Date());
+  // The dialog shows what the sync will write, so it counts the same dates:
+  // the session table reaches the ordinary horizon, and a run past it is read on.
+  try {
+    const range = computeSyncDateRange();
+    addSeriesDatesBeyondWindow_(programs, range.ordinaryEnd || range.end);
+  } catch (err) { /* the table's dates are still an answer */ }
   return Object.keys(programs).map(key => {
     const program = programs[key];
     const entry = ledger.programs[key] || { weeks: {} };
