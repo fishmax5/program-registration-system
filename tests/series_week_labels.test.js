@@ -4,8 +4,9 @@
 // form) and is not logged as a note; a cancellation keeps its number and a
 // closure skips one; a twice-weekly course is one number per week; a long gap
 // is a new run; Freeze keeps numbers when a date is deleted, Recount does not;
-// a date added inside a frozen run is left unnumbered and reported; and the
-// apply pass writes, rewrites and takes labels off correctly.
+// a date added inside a frozen run is left unnumbered and reported; the
+// apply pass writes, rewrites and takes labels off correctly; and "of M"
+// counts every date of a course, however far past the sync window it runs.
 const vm = require('vm');
 
 const src = require('./helpers/source').readSource();
@@ -58,6 +59,12 @@ this.STORE = {};
 this.PROGRAMS = {};
 this.EVENTS = {};
 this.MODE = 'freeze';
+this.CALENDARS = {};
+this.WINDOW_END = new Date('2027-01-01');
+this.setWindow = function (end) { WINDOW_END = end; };
+this.addBeyond = addSeriesDatesBeyondWindow_;
+this.shiftKey = shiftDateKey_;
+this.mondayKey = mondayOfDateKey_;
 this.WRITES = [];
 this.NOTES = [];
 this.install = function () {
@@ -67,7 +74,8 @@ this.install = function () {
   readDocumentStoreProperty = function (k) { return k in STORE ? STORE[k] : null; };
   writeDocumentStoreProperty = function (k, v) { STORE[k] = v; };
   collectGroupedSeriesPrograms_ = function () { return JSON.parse(JSON.stringify(PROGRAMS)); };
-  computeSyncDateRange = function () { return { start: new Date('2026-01-01'), end: new Date('2027-01-01') }; };
+  computeSyncDateRange = function () { return { start: new Date('2026-01-01'), end: WINDOW_END }; };
+  CalendarApp.getCalendarById = function (id) { return CALENDARS[id] || null; };
   getCalendarEventsForWindow = function () { return EVENTS; };
   getSeriesWeekNumberingDefault = function () { return MODE; };
   setEventTitleQuietly = function (ev, t) { WRITES.push(t); ev.title = t; };
@@ -219,6 +227,92 @@ check('and keeps the mode', JSON.parse(sandbox.STORE.SERIES_WEEK_LABELS_V1).prog
 // The dialog never writes a title as markup.
 const html = sandbox.buildSeriesWeekNumbersHtml([{ key: 'k', title: '</script><b>x', location: 'N', override: '', upcoming: [] }], 'freeze');
 check('a title cannot end the dialog script', html.indexOf('</script><b>') === -1, true);
+
+// --- "of M" counts the whole course, not the part the window reaches ----------
+// Bingocise (Ashbridge, Nov 2026): Mon + Fri, Nov 30 – Feb 19, closed the two
+// holiday weeks. 20 dates, 10 weeks. The window ends Jan 31, which holds 7 of them.
+const BCAL = 'cal-b';
+const bingo = [];
+['2026-11-30', '2026-12-07', '2026-12-14', '2027-01-04', '2027-01-11', '2027-01-18',
+  '2027-01-25', '2027-02-01', '2027-02-08', '2027-02-15'].forEach(mon => {
+  bingo.push(mon, sandbox.shiftKey(mon, 4));
+});
+const windowEnd = new Date('2027-01-31T23:59:59Z');
+const inWindow = bingo.filter(d => d <= '2027-01-31');
+const later = bingo.filter(d => d > '2027-01-31');
+check('the fixture is 20 dates, 14 in the window', [bingo.length, inWindow.length], [20, 14]);
+const bkey = `${BCAL}|${sandbox.parseEventTitle('Bingocise').cleanTitle.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+const bingoEvents = inWindow.map(d => ev('Bingocise', d));
+const bingoLater = later.map(d => ev('Bingocise', d))
+  .concat([ev('Bingocise Advanced', '2027-02-03'), ev('*Bingocise', '2027-02-10')]); // search near-misses
+const READS = [];
+sandbox.CALENDARS = {
+  [BCAL]: { getEvents(from, to, opts) {
+    READS.push({ from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10), search: opts && opts.search });
+    return bingoLater.filter(e => e.start >= from && e.start < to);
+  } }
+};
+sandbox.setWindow(windowEnd);
+const bdates = {};
+inWindow.forEach(d => { bdates[d] = true; });
+sandbox.STORE = {};
+sandbox.WRITES.length = 0;
+sandbox.PROGRAMS = { [bkey]: { key: bkey, title: 'Bingocise', calendarId: BCAL, location: 'Ashbridge', dates: bdates } };
+sandbox.EVENTS = { [BCAL]: bingoEvents };
+sandbox.applySeriesWeekLabels();
+check('a course past the window is counted whole: of 10, not of 7', bingoEvents[0].title, 'Bingocise [Week 1 of 10]');
+check('both days of the last week in the window', [bingoEvents[12].title, bingoEvents[13].title],
+  ['Bingocise [Week 7 of 10]', 'Bingocise [Week 7 of 10]']);
+check('N skips the closed weeks', bingoEvents[6].title, 'Bingocise [Week 4 of 10]');
+check('the read past the window searches by the title', READS.map(r => r.search), ['Bingocise']);
+check('and starts where the window ends', READS[0].from, '2027-01-31');
+check('only dates inside the window are written', sandbox.WRITES.length, 14);
+check('dates past the window keep their titles', bingoLater[0].title, 'Bingocise');
+check('a near-miss title or a tentative one is not counted',
+  JSON.parse(sandbox.STORE.SERIES_WEEK_LABELS_V1).programs[bkey].weeks['2027-02-15'], 10);
+
+// The frozen run then keeps 10 as the window moves on.
+READS.length = 0;
+sandbox.applySeriesWeekLabels();
+check('a second pass writes nothing more', sandbox.WRITES.length, 14);
+
+// A program that ended well inside the window is not read past it.
+const done = {};
+['2026-12-01', '2026-12-08'].forEach(d => { done[d] = true; });
+READS.length = 0;
+sandbox.PROGRAMS = { [bkey]: { key: bkey, title: 'Bingocise', calendarId: BCAL, location: 'Ashbridge', dates: done } };
+sandbox.EVENTS = { [BCAL]: [] };
+sandbox.applySeriesWeekLabels();
+check('a run that ended inside the window costs no read', READS.length, 0);
+
+// No distance limit: a long course is read a step at a time until it ends.
+const far = {};
+const farDates = [];
+for (let i = 0; i < 20; i++) farDates.push(sandbox.shiftKey('2027-01-05', 21 * i)); // every third week
+const farLast = farDates[farDates.length - 1];
+check('the far course runs more than a step past the window', farLast > '2028-02-01', true);
+far['2027-01-05'] = true; far['2027-01-26'] = true;
+const farEvents = farDates.filter(d => d > '2027-01-31').map(d => ev('Memoir Writing', d));
+READS.length = 0;
+sandbox.CALENDARS = { [BCAL]: { getEvents(from, to, opts) {
+  READS.push({ from: from.toISOString().slice(0, 10) });
+  return farEvents.filter(e => e.start >= from && e.start < to);
+} } };
+const mkey = `${BCAL}|${sandbox.parseEventTitle('Memoir Writing').cleanTitle.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+const farProgram = { [mkey]: { key: mkey, title: 'Memoir Writing', calendarId: BCAL, location: 'Narberth', dates: far } };
+sandbox.addBeyond(farProgram, windowEnd);
+check('every date of a long course is found', Object.keys(far).length, 20);
+check('in more than one step', READS.length > 1, true);
+check('which counts all 20 weeks', sandbox.computeSeriesWeekNumbers(Object.keys(far), {}, 'freeze')
+  .byWeek[sandbox.mondayKey('2027-01-05')].total, 20);
+
+// A standing program typed [Grouped] stops being read once it is past a course's length.
+const standing = { '2027-01-25': true };
+const weekly = []; for (let i = 1; i < 200; i++) weekly.push(ev('Memoir Writing', sandbox.shiftKey('2027-01-25', 7 * i)));
+READS.length = 0;
+sandbox.CALENDARS = { [BCAL]: { getEvents(from, to) { READS.push(1); return weekly.filter(e => e.start >= from && e.start < to); } } };
+sandbox.addBeyond({ [mkey]: { key: mkey, title: 'Memoir Writing', calendarId: BCAL, location: 'N', dates: standing } }, windowEnd);
+check('a run past 26 weeks stops the read', READS.length, 1);
 
 if (failures) { console.log(`\n${failures} failure(s)`); process.exit(1); }
 console.log('\nall passed');
