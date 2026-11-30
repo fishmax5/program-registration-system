@@ -95,7 +95,7 @@ const PUBLIC_CALENDAR_INTRO =
  * reachable by anyone with the link, so it takes no location, no PIN and no
  * identity, and there is nothing in it to get wrong.
  *
- * Returns { ok, generatedAt, todayKey, horizonKey, locations, sessions } — or
+ * Returns { ok, generatedAt, todayKey, horizonKey, locations, sessions, details } — or
  * { ok: false, message } for a workbook that cannot be read, which the page
  * draws as a sentence rather than as an empty calendar. "Nothing is on" and
  * "we could not look" are the same picture otherwise, and only one of them is
@@ -142,11 +142,25 @@ function buildPublicProgramCalendar() {
 
   const sessions = [];
   const locations = {};
+  // What the details panel says about each program (see PROGRAM DETAILS
+  // below), gathered off the SAME rows in the same pass: the description and
+  // the room are already on the session tab, so the panel costs no calendar
+  // read and no second read of this tab.
+  const detailRows = {};
   rows.forEach(row => {
     const session = buildPublicSessionRow(row, map, todayKey, horizonKey);
     if (!session) return;
     sessions.push(session);
     if (session.location) locations[session.location] = true;
+    if (session.lunch) return;
+    (detailRows[session.programKey] = detailRows[session.programKey] || []).push({
+      title: String(row[map['Clean_Title']] || '').trim(),
+      location: session.location,
+      date: coerceDate(row[map['Event_Date']]),
+      calendarText: map['Event_Description'] === undefined
+        ? '' : readEventDescriptionCell(row[map['Event_Description']]),
+      room: map['Room'] === undefined ? '' : String(row[map['Room']] || '').trim()
+    });
   });
 
   sessions.sort(comparePublicSessions_);
@@ -174,8 +188,149 @@ function buildPublicProgramCalendar() {
     // calendar: a filter chip for a location with no sessions behind it is a
     // chip that empties the page when it is tapped.
     locations: Object.keys(locations).sort(),
-    sessions
+    sessions,
+    // { programKey: { description, room, leaders, interestUrl } } — what the
+    // page's details panel shows when a tile is tapped. Keyed like the tiles,
+    // and only programs with something to say are in it.
+    details: buildPublicProgramDetails_(detailRows)
   };
+}
+
+// ============================================================================
+// PROGRAM DETAILS — what the panel says when somebody taps a tile
+// ============================================================================
+//
+// A tile says what a program is called and when it runs; the panel under it
+// says what it IS: the calendar event's own paragraph, the room, who leads it,
+// and (where there is one) an interest list to join. Built ONCE per snapshot,
+// on the hourly build (99y), never on a page view.
+//
+// WHAT MAY LEAVE THE WORKBOOK, and why each is safe on the open internet:
+//
+//   description  the text the program's sign-up form already opens with
+//                (buildCalendarDescriptionBlock, 99t — our links and tag-only
+//                brackets already stripped), so nothing here is newer or
+//                more private than the form a stranger can already open;
+//   room         ONLY a room on Room_Management's master list (99zw). The
+//                Room cell is Program_Settings' Room_Or_Setup, which staff
+//                also use for setup notes ("12 chairs, projector"), so text
+//                that does not resolve to a listed room is never published;
+//   leaders      Leader_Name off Program_Leaders, confirmed rows only — a
+//                Title_Match PROPOSAL nobody has confirmed (65) is not a
+//                claim about who teaches the class. Names only, never an
+//                address;
+//   interestUrl  the self-serve lists page (?mode=lists, 99zzh) with that
+//                list pre-ticked, for an ACTIVE Interest list whose name
+//                appears in the program's title ("T'ai Chi" → the T'ai Chi
+//                list). It only ticks; joining still takes the person's
+//                name, email and confirmation.
+//
+// Lunch has none of these: its description is a day's menu, not the program.
+// Every read here is guarded — a tab that will not read is a panel with less
+// in it, never a schedule that fails to build.
+// ============================================================================
+
+/** Longest description the panel carries; the form has the rest. */
+const PUBLIC_DETAILS_MAX_DESCRIPTION_CHARS = 1500;
+
+function buildPublicProgramDetails_(detailRows) {
+  const keys = Object.keys(detailRows || {});
+  if (!keys.length) return {};
+  const rooms = publicDetailsRead_(() => readRoomsList(), []);
+  const leaderIndex = publicDetailsRead_(() => buildProgramLeaderIndex(), {});
+  const lists = publicDetailsRead_(() => activeInterestGroups_(), []);
+
+  const out = {};
+  keys.forEach(key => {
+    const list = detailRows[key];
+    const first = list[0];
+    const entry = {};
+
+    let description = publicDetailsRead_(() => buildCalendarDescriptionBlock(
+      list.map(r => ({ date: r.date, calendarText: r.calendarText }))), '');
+    description = String(description || '').trim();
+    if (description.length > PUBLIC_DETAILS_MAX_DESCRIPTION_CHARS) {
+      description = description.slice(0, PUBLIC_DETAILS_MAX_DESCRIPTION_CHARS).replace(/\s+\S*$/, '') + '\u2026';
+    }
+    if (description) entry.description = description;
+
+    const room = publicDetailsRoom_(list, rooms);
+    if (room) entry.room = room;
+
+    const leaders = publicDetailsLeaders_(first.title, first.location, leaderIndex);
+    if (leaders.length) entry.leaders = leaders;
+
+    const interestUrl = publicDetailsInterestUrl_(first.title, lists);
+    if (interestUrl) entry.interestUrl = interestUrl;
+
+    if (Object.keys(entry).length) out[key] = entry;
+  });
+  return out;
+}
+
+/** fn(), or `fallback` when it throws — one unreadable tab costs one line of the panel. */
+function publicDetailsRead_(fn, fallback) {
+  try {
+    const value = fn();
+    return value === undefined || value === null ? fallback : value;
+  } catch (err) {
+    return fallback;
+  }
+}
+
+/**
+ * The room most of the program's dates are in, as the room's own name — or ''
+ * when it is not a room on the master list. "Ashbridge: Studio" is published
+ * as "Studio": the building is already on the tile.
+ */
+function publicDetailsRoom_(list, rooms) {
+  if (!rooms || !rooms.length) return '';
+  const counts = {};
+  let best = '';
+  list.forEach(r => {
+    const label = resolveRoomLabel_(r.room, rooms);
+    if (!label) return;
+    counts[label] = (counts[label] || 0) + 1;
+    if (!best || counts[label] > counts[best]) best = label;
+  });
+  if (!best) return '';
+  const hit = rooms.filter(r => r.label === best)[0];
+  return hit && hit.room ? hit.room : best;
+}
+
+/** Confirmed leader names for one program, once each, as typed. */
+function publicDetailsLeaders_(title, location, index) {
+  if (!title || !location || !index) return [];
+  const rows = publicDetailsRead_(() => index[leaderProgramKey(title, location)], []) || [];
+  const names = [];
+  rows.forEach(r => {
+    const name = String(r && r.name || '').trim();
+    if (!name || r.matched || names.indexOf(name) !== -1) return;
+    names.push(name);
+  });
+  return names;
+}
+
+/** A title worn down for matching: apostrophes dropped, then the list slug. */
+function publicDetailsSlug_(text) {
+  return groupSlug_(String(text || '').replace(/['\u2019]/g, ''));
+}
+
+/**
+ * The lists page with this program's interest list pre-ticked, or ''. A list
+ * matches when its whole name is a run of whole words in the title, so "Art"
+ * matches "Art Class" and never "Smartphone Help".
+ */
+function publicDetailsInterestUrl_(title, lists) {
+  if (!title || !lists || !lists.length) return '';
+  const haystack = `-${publicDetailsSlug_(title)}-`;
+  const hit = lists.filter(l => {
+    const needle = publicDetailsSlug_(l.label);
+    return needle && needle !== 'group' && haystack.indexOf(`-${needle}-`) !== -1;
+  })[0];
+  if (!hit) return '';
+  const list = normalizeGroupEmail_(hit.group).split('@')[0].replace(/^interest-/, '');
+  return publicDetailsRead_(() => checkInPageUrl({ mode: 'lists', params: { list } }), '');
 }
 
 /** Date first, then start time as it is written, then title. */

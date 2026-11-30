@@ -34,6 +34,11 @@
 //      name, phone, email and the addresses of the buildings that have
 //      something on — out of the same constants the forms print, so a
 //      changed phone number cannot be right on a form and wrong here.
+//  10. TAPPING A TILE OPENS ITS DETAILS, IN PLACE. The snapshot carries a
+//      `details` map per program — the description the form already shows,
+//      a room only when it is on the master Rooms list (never a setup note),
+//      confirmed leader NAMES (never an address, never a title-match
+//      proposal) and an interest-list link — and nothing else.
 const vm = require('vm');
 const src = require('./helpers/source').readSource();
 
@@ -497,6 +502,97 @@ ok('the background re-read goes through getScheduleSnapshot and skips an unchang
 ok('the listener and the page agree on the message type',
   snippet.indexOf('programCalendarHeight.v1') !== -1
   && embedHtml.indexOf('programCalendarHeight.v1') !== -1);
+
+// ---------------------------------------------------------------------------
+// 10. The details panel: what it may carry, and that the page opens it.
+// ---------------------------------------------------------------------------
+ok('the tile opens the details panel rather than the form',
+  html.indexOf('toggleDetails(group, card)') !== -1
+  && html.indexOf("window.open(url, '_blank', 'noopener')") === -1);
+ok('...which says whether it is open, and which panel it controls',
+  html.indexOf("card.setAttribute('aria-expanded'") !== -1
+  && html.indexOf("card.setAttribute('aria-controls', detailId(group.key))") !== -1);
+ok('...closes with Escape and a Close button, handing focus back to the tile',
+  html.indexOf("event.key === 'Escape'") !== -1 && html.indexOf("'dclose', 'Close'") !== -1
+  && html.indexOf('if (returnFocus) card.focus();') !== -1);
+ok('...stays open across a redraw',
+  html.indexOf('if (openKey === group.key) { list.appendChild(detailPanel(group));') !== -1);
+ok('...and is styled large for reading',
+  /\.detail \.ddesc \{[^}]*font-size: 17px/.test(html));
+
+const detailRowsFixture = [
+  row({
+    Event_Date: dayAt(2), Location: 'Ashbridge', Clean_Title: "T'ai Chi (Mon) [Open to All]",
+    Event_End: endAt(2, 10), Status: '🟢 Open', Event_ID: 'TC1', Room: 'Ashbridge: Sunroom',
+    Event_Description: 'Gentle movement for balance.\nWear comfortable shoes.',
+    Form_Response_Link: `=HYPERLINK("${VIEW}","View Live Form")`
+  }),
+  row({
+    Event_Date: dayAt(9), Location: 'Ashbridge', Clean_Title: "T'ai Chi (Mon) [Open to All]",
+    Event_End: endAt(9, 10), Status: '🟢 Open', Event_ID: 'TC2', Room: 'Ashbridge: Sunroom',
+    Event_Description: 'Gentle movement for balance.\nWear comfortable shoes.',
+    Form_Response_Link: `=HYPERLINK("${VIEW}","View Live Form")`
+  }),
+  // A setup note in the Room cell — not a listed room, so never published.
+  row({
+    Event_Date: dayAt(3), Location: 'Narberth', Clean_Title: 'Smartphone Help',
+    Status: '🟢 Open', Event_ID: 'SP1', Room: '12 chairs, projector, door code 4411',
+    Form_Response_Link: `=HYPERLINK("${VIEW}","View Live Form")`
+  }),
+  row({
+    Event_Date: dayAt(1), Location: 'Narberth', Clean_Title: '🥡 Lunch Only (no program)',
+    Status: '🟢 Open', Event_ID: 'LUNCHONLY:2099-02-01|Narberth', Event_Description: 'Chicken parm',
+    Form_Response_Link: `=HYPERLINK("${VIEW}","View Live Form")`
+  })
+];
+sandbox.getSectionedRows = () => detailRowsFixture.map(r => r.slice());
+sandbox.readRoomsList = () => [{ building: 'Ashbridge', room: 'Sunroom', label: 'Ashbridge: Sunroom' }];
+sandbox.buildProgramLeaderIndex = () => ({
+  [sandbox.leaderProgramKey("T'ai Chi (Mon) [Open to All]", 'Ashbridge')]: [
+    { name: 'Rosie Pressman', emails: ['rosie@example.org'], matched: false },
+    { name: 'Proposed Person', emails: ['p@example.org'], matched: true }
+  ],
+  [sandbox.leaderProgramKey('Smartphone Help', 'Narberth')]: [
+    { name: 'Kathy', emails: ['k@example.org'], matched: false }
+  ]
+});
+sandbox.activeInterestGroups_ = () => [
+  { group: 'interest-tai-chi@example.org', label: "T'ai Chi" },
+  { group: 'interest-art@example.org', label: 'Art' }
+];
+const dsnap = sandbox.buildPublicProgramCalendar();
+const tcKey = dsnap.sessions.filter(s => s.title.indexOf('Chi') !== -1)[0].programKey;
+const spKey = dsnap.sessions.filter(s => s.title === 'Smartphone Help')[0].programKey;
+const tc = dsnap.details[tcKey] || {};
+const sp = dsnap.details[spKey] || {};
+const DETAIL_FIELDS = ['description', 'room', 'leaders', 'interestUrl'];
+ok('a program\'s details carry only the agreed fields',
+  Object.keys(dsnap.details).every(k => Object.keys(dsnap.details[k])
+    .every(f => DETAIL_FIELDS.indexOf(f) !== -1)));
+ok('...the description is the calendar text the form shows, once',
+  tc.description === 'Gentle movement for balance.\nWear comfortable shoes.');
+ok('...a listed room is published by its own name', tc.room === 'Sunroom');
+ok('...a setup note in the Room cell never is', !('room' in sp)
+  && JSON.stringify(dsnap).indexOf('door code') === -1);
+ok('...leaders are confirmed names only, never an address or a proposal',
+  JSON.stringify(tc.leaders) === JSON.stringify(['Rosie Pressman'])
+  && JSON.stringify(dsnap).indexOf('Proposed Person') === -1);
+ok('...no leader address anywhere in the snapshot',
+  JSON.stringify(dsnap).indexOf('rosie@') === -1 && JSON.stringify(dsnap).indexOf('k@example') === -1);
+ok('...an interest list whose name is in the title is offered, pre-ticked',
+  tc.interestUrl === 'https://script.google.com/macros/s/ABC/exec?mode=lists&list=tai-chi');
+ok('..."Art" does not match "Smartphone"', !('interestUrl' in sp));
+ok('lunch has no details panel content (its description is a menu)',
+  !Object.keys(dsnap.details).some(k => k.indexOf('lunch|') === 0));
+
+sandbox.readRoomsList = () => { throw new Error('tab will not read'); };
+sandbox.buildProgramLeaderIndex = () => { throw new Error('tab will not read'); };
+sandbox.activeInterestGroups_ = () => { throw new Error('tab will not read'); };
+let survived = null;
+try { survived = sandbox.buildPublicProgramCalendar(); } catch (e) { survived = null; }
+ok('an unreadable tab costs a line of the panel, never the schedule',
+  survived && survived.ok && survived.sessions.length === dsnap.sessions.length
+  && survived.details[tcKey] && survived.details[tcKey].description && !survived.details[tcKey].room);
 
 console.log(fail ? `\n${fail} failed` : '\nAll public calendar checks passed');
 process.exit(fail ? 1 : 0);
