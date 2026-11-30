@@ -406,6 +406,7 @@ sandbox.buildCancelPageHtml = () => 'PAGE:cancel';
 sandbox.readyCheckInSessionIndex = () => ({ sessions: [] });
 sandbox.buildCheckInHtml = () => 'PAGE:roster';
 sandbox.buildDoorAppHtml = () => 'PAGE:door';
+const realBuildCalendarHtml = sandbox.buildPublicCalendarHtml; // section 11 draws real pages
 sandbox.buildPublicCalendarHtml = () => 'PAGE:public';
 
 ['public', 'calendar', 'programs', 'events', 'signup', 'sign-up', 'signups', 'PUBLIC']
@@ -593,6 +594,31 @@ try { survived = sandbox.buildPublicProgramCalendar(); } catch (e) { survived = 
 ok('an unreadable tab costs a line of the panel, never the schedule',
   survived && survived.ok && survived.sessions.length === dsnap.sessions.length
   && survived.details[tcKey] && survived.details[tcKey].description && !survived.details[tcKey].room);
+
+// ---------------------------------------------------------------------------
+// 11. The home page's embed (?tap=page): a tap goes to the programs page with
+//     that program open, because its fixed-height frame cuts a panel off.
+// ---------------------------------------------------------------------------
+const tapOpts = q => sandbox.publicCalendarViewOptions(q).tap;
+ok('?tap=page asks for it, in any case; anything else is the default',
+  tapOpts({ tap: 'page' }) === 'page' && tapOpts({ tap: ' PAGE ' }) === 'page'
+  && tapOpts({}) === '' && tapOpts({ tap: '' }) === '' && tapOpts({ tap: 'no' }) === ''
+  && tapOpts({ tap: 'constructor' }) === '');
+const homeHtml = realBuildCalendarHtml(dsnap, { embed: true, tap: 'page', span: 'all' });
+ok('the page is told, through EMBED, and only "page" gets through',
+  homeHtml.indexOf('\\"tap\\":\\"page\\"') !== -1
+  && realBuildCalendarHtml(dsnap, { embed: true, tap: '<b>' }).indexOf('\\"tap\\":\\"\\"') !== -1);
+ok('...where a tile is a link to the programs page, searched for its title, in the top window',
+  homeHtml.indexOf("if (EMBED.tap === 'page' && programPageUrl(group))") !== -1
+  && homeHtml.indexOf("card.setAttribute('role', 'link')") !== -1
+  && homeHtml.indexOf("'q=' + encodeURIComponent(group.title)") !== -1
+  && homeHtml.indexOf("link.target = '_top';") !== -1);
+ok('the programs page opens the one program a website search names exactly, once',
+  homeHtml.indexOf('openHostSearchMatch(groups);') !== -1
+  && homeHtml.indexOf('if (hits.length === 1) openKey = hits[0].key;') !== -1
+  && homeHtml.indexOf("if (EMBED.tap === 'page' || !EMBED.query || view.q.trim() !== EMBED.query) return;") !== -1);
+ok('the programs page is the site\'s own address',
+  vm.runInContext('PUBLIC_CALENDAR_SEARCH_HOME_URL', sandbox) === 'https://newhorizonsseniorcenter.org/programming');
 
 console.log(fail ? `\n${fail} failed` : '\nAll public calendar checks passed');
 process.exit(fail ? 1 : 0);
