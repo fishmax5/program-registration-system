@@ -754,7 +754,7 @@ here and it comes back every time.
 
 | Program | Question | Type | Help_Text |
 |---|---|---|---|
-| T'ai Chi | Please note | Notice | Rosalie sends emails to the class if there's a last-minute and important change, as well as occasional T'ai Chi educational material. They are sent as blind copies so email addresses are not shared. If you have questions or concerns, please contact New Horizons at 610 664-2366 or speak to Rosalie after any T'ai Chi class. |
+| T'ai Chi | Please note | Notice | Rosalie sends emails to the class if there's a last-minute and important change, as well as occasional T'ai Chi educational material. They are sent as blind copies so email addresses are not shared. If you have questions or concerns, please contact New Horizons at 610 664-2544 or speak to Rosalie after any T'ai Chi class. |
 
 **`Image`** — a picture: the book, the film, the speaker. Upload it to Google
 Drive, use **Share ▸ Copy link**, and paste that link into `Choices`. The
@@ -2802,7 +2802,7 @@ A few things worth knowing:
   Anywhere without an address of its own — Zoom — reads as just its name. The
   two addresses live in `LOCATION_ADDRESSES` at the top of `Code.gs`.
 - **Every form ends with a way to reach a person:** *"If you need additional
-  assistance, please call (610) 664-2366 or email
+  assistance, please call (610) 664-2544 or email
   info@newhorizonsseniorcenter.org"*. To change it, edit `CENTER_PHONE` /
   `CENTER_EMAIL` at the top of `Code.gs` — the form description, the guest
   question and the printed sign-in sheet all follow.
