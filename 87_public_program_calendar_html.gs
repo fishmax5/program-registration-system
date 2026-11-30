@@ -120,6 +120,7 @@ function buildPublicCalendarHtml(snapshot, options) {
     location: pinnedLocation,
     message: PUBLIC_CALENDAR_EMBED_MESSAGE,
     query: String(opts.query || ''),
+    tap: opts.tap === 'page' ? 'page' : '',
     clearUrl: PUBLIC_CALENDAR_SEARCH_HOME_URL
   })).replace(/</g, '\\u003c');
 
@@ -464,18 +465,35 @@ ${embed ? '' : `  <header>
     // the panel's first button. The date chips still go straight to their
     // own forms, for the person who already knows. Every tile is a button
     // now, including one with no form behind it: its panel is the answer.
-    card.setAttribute('role', 'button');
+    //
+    // EXCEPT ON THE HOME PAGE (?tap=page, Nov 2026). That embed is a short,
+    // fixed-height frame, and a panel opening inside it was cut off. There
+    // the tile is a link instead: it takes the visitor to the programs page
+    // with this program's panel already open (programPageUrl / the host
+    // search that opens its one exact match, in draw()).
     card.tabIndex = 0;
-    card.setAttribute('aria-expanded', openKey === group.key ? 'true' : 'false');
-    card.setAttribute('aria-controls', detailId(group.key));
-    if (openKey === group.key) card.className += ' is-open';
-    card.addEventListener('click', function () { toggleDetails(group, card); });
-    card.addEventListener('keydown', function (event) {
-      if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
-        event.preventDefault();
-        toggleDetails(group, card);
-      }
-    });
+    if (EMBED.tap === 'page' && programPageUrl(group)) {
+      card.setAttribute('role', 'link');
+      card.addEventListener('click', function () { goToProgramPage(group); });
+      card.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+          event.preventDefault();
+          goToProgramPage(group);
+        }
+      });
+    } else {
+      card.setAttribute('role', 'button');
+      card.setAttribute('aria-expanded', openKey === group.key ? 'true' : 'false');
+      card.setAttribute('aria-controls', detailId(group.key));
+      if (openKey === group.key) card.className += ' is-open';
+      card.addEventListener('click', function () { toggleDetails(group, card); });
+      card.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+          event.preventDefault();
+          toggleDetails(group, card);
+        }
+      });
+    }
 
     var head = el('div', 'head');
     head.appendChild(el('div', 'name', group.title));
@@ -578,6 +596,42 @@ ${embed ? '' : `  <header>
       if (returnFocus) card.focus();
     }
     openKey = '';
+  }
+
+  // THE HOME PAGE'S TAP (?tap=page): the programs page, searched for this
+  // program's title. That page already takes a search from the website
+  // (?q=), and when the search is one program's exact title it opens that
+  // program's panel by itself (draw()), so no new hand-off is needed between
+  // the two pages. Opened in the TOP window, like Clear search, because the
+  // frame is not the page anybody is looking at.
+  function programPageUrl(group) {
+    var base = String(EMBED.clearUrl || '');
+    if (!base || !group || !group.title) return '';
+    return base + (base.indexOf('?') === -1 ? '?' : '&') + 'q=' + encodeURIComponent(group.title);
+  }
+
+  function goToProgramPage(group) {
+    var link = document.createElement('a');
+    link.href = programPageUrl(group);
+    link.target = '_top';
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.parentNode.removeChild(link);
+  }
+
+  // A SEARCH FROM THE WEBSITE THAT NAMES ONE PROGRAM EXACTLY opens that
+  // program's panel — once, on the first draw with data, and never on the
+  // home page's own embed. Two tiles with that title (the same program at
+  // both buildings) open neither: the visitor picks the building.
+  var hostSearchOpened = false;
+  function openHostSearchMatch(groups) {
+    if (hostSearchOpened) return;
+    hostSearchOpened = true;
+    if (EMBED.tap === 'page' || !EMBED.query || view.q.trim() !== EMBED.query) return;
+    var wanted = foldSearchText(EMBED.query);
+    var hits = groups.filter(function (g) { return foldSearchText(g.title) === wanted; });
+    if (hits.length === 1) openKey = hits[0].key;
   }
 
   function toggleDetails(group, card) {
@@ -755,6 +809,7 @@ ${embed ? '' : `  <header>
       none.appendChild(el('div', '', 'Nothing is scheduled in this date range. Try a longer one.'));
       list.appendChild(none);
     } else {
+      openHostSearchMatch(groups);
       var stillThere = false;
       groups.forEach(function (group) {
         list.appendChild(cardFor(group));

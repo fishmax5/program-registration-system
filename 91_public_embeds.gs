@@ -655,7 +655,7 @@ function publicStaticParamsScript(dataUrl) {
     var sp = null;
     try { sp = new URLSearchParams(window.location.search); } catch (err) { sp = null; }
     function get(name) { var v = sp ? sp.get(name) : null; return v === null ? '' : String(v); }
-    var out = { embed: false, location: '', span: '', query: '' };
+    var out = { embed: false, location: '', span: '', query: '', tap: '' };
     if (!sp) return out;
     if (sp.has('embed')) {
       var e = get('embed').trim().toLowerCase();
@@ -665,6 +665,7 @@ function publicStaticParamsScript(dataUrl) {
     var asked = (get('span') || get('range')).trim().toLowerCase();
     if (Object.prototype.hasOwnProperty.call(PUBLIC_SPANS, asked)) out.span = PUBLIC_SPANS[asked];
     out.query = get('q').replace(/\\s+/g, ' ').trim().slice(0, PUBLIC_QUERY_MAX).trim();
+    if (sp.has('tap') && get('tap').trim().toLowerCase() === 'page') out.tap = 'page';
     return out;
   }
   try {
@@ -706,7 +707,8 @@ function publicStaticBootVars(cfg) {
   var EMBED = JSON.parse(${shared});
   EMBED.embed = PARAMS.embed;
   EMBED.location = '';
-  EMBED.query = PARAMS.query;`;
+  EMBED.query = PARAMS.query;
+  EMBED.tap = PARAMS.tap;`;
 }
 
 /** The Apps Script form's starting state — what the pages have always done. */
