@@ -28,11 +28,12 @@
 //      buildings, it is what the largest number of people are looking for,
 //      and in date order it would sit wherever tomorrow happens to fall.
 //   4. THE WHOLE TILE IS THE BUTTON. Not a link tucked in a corner: the
-//      rectangle opens the next date somebody can actually get into, and the
-//      date chips inside it are still their own links for the months the
-//      program's form changes over. That is why the tile is a role="button"
-//      div and not an <a> — an anchor inside an anchor is not a thing a
-//      browser will honour.
+//      rectangle opens the program's DETAILS PANEL in place (Nov 2026) —
+//      what it is, the room, who leads it, every date, and Sign up for the
+//      next date somebody can actually get into — and the date chips inside
+//      it are still their own links for the months the program's form
+//      changes over. That is why the tile is a role="button" div and not an
+//      <a> — an anchor inside an anchor is not a thing a browser will honour.
 //   5. "WAITING LIST" IS SAID ABOUT A PROGRAM ONLY WHEN EVERY DATE IN VIEW IS
 //      FULL. A class with four open weeks and one full one is a class you can
 //      come to; labelling the whole tile "waiting list" because its NEXT date
@@ -124,12 +125,13 @@ function buildPublicCalendarHtml(snapshot, options) {
 
   return `
 ${publicEmbedStyles()}${staticCfg ? publicEmbedSkinStyles(true, true) : publicEmbedSkinStyles(embed)}
+${publicDetailPanelStyles()}
 
 <div class="wrap">
 ${embed ? '' : `  <header>
     <p class="eyebrow">Programs &amp; sign-ups</p>
     <h1 id="orgName">Programs &amp; Sign-Ups</h1>
-    <p class="blurb" id="blurb">Everything coming up. Tap a program to open its sign-up form.</p>
+    <p class="blurb" id="blurb">Everything coming up. Tap a program to see what it is, when it meets and how to sign up.</p>
     <p class="lines" id="contact"></p>
     <p class="places" id="places"></p>
   </header>
@@ -450,29 +452,30 @@ ${embed ? '' : `  <header>
 
     var colour = locClass(group.location);
     var card = el('div', 'prog' + (group.lunch ? ' full' : '') + (colour ? ' ' + colour : ''));
-    var url = lead && lead.url ? lead.url : '';
-    if (url) {
-      // THE WHOLE RECTANGLE IS THE BUTTON — a div rather than an <a> because
-      // the date chips inside it are links of their own, and a browser will
-      // not honour an anchor nested in an anchor. Keyboard and screen readers
-      // are given the same thing the mouse gets, by hand.
-      card.setAttribute('role', 'button');
-      card.tabIndex = 0;
-      var open = function () {
-        card.classList.add('opening');
-        window.setTimeout(function () { card.classList.remove('opening'); }, 2500);
-        window.open(url, '_blank', 'noopener');
-      };
-      card.addEventListener('click', open);
-      card.addEventListener('keydown', function (event) {
-        if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
-          event.preventDefault();
-          open();
-        }
-      });
-    } else {
-      card.className += ' flat';
-    }
+    // THE WHOLE RECTANGLE IS THE BUTTON — a div rather than an <a> because
+    // the date chips inside it are links of their own, and a browser will
+    // not honour an anchor nested in an anchor. Keyboard and screen readers
+    // are given the same thing the mouse gets, by hand.
+    //
+    // IT OPENS THE DETAILS PANEL, NOT THE FORM (Nov 2026). A tap used to go
+    // straight to the next date's form, which told a newcomer nothing about
+    // what they were signing up for. Now it opens the program's panel in
+    // place — what it is, where, who leads it, every date — with Sign up as
+    // the panel's first button. The date chips still go straight to their
+    // own forms, for the person who already knows. Every tile is a button
+    // now, including one with no form behind it: its panel is the answer.
+    card.setAttribute('role', 'button');
+    card.tabIndex = 0;
+    card.setAttribute('aria-expanded', openKey === group.key ? 'true' : 'false');
+    card.setAttribute('aria-controls', detailId(group.key));
+    if (openKey === group.key) card.className += ' is-open';
+    card.addEventListener('click', function () { toggleDetails(group, card); });
+    card.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+        event.preventDefault();
+        toggleDetails(group, card);
+      }
+    });
 
     var head = el('div', 'head');
     head.appendChild(el('div', 'name', group.title));
@@ -482,7 +485,7 @@ ${embed ? '' : `  <header>
       head.appendChild(el('span', 'cta' + (kind ? ' ' + kind : ''), words));
     }
     card.appendChild(head);
-    card.setAttribute('aria-label', group.title + (words ? ' — ' + words : ''));
+    card.setAttribute('aria-label', group.title + (words ? ' — ' + words : '') + ' — show details');
 
     card.appendChild(el('div', 'when', scheduleLine(group)));
 
@@ -532,6 +535,174 @@ ${embed ? '' : `  <header>
       }
     }
     return card;
+  }
+
+  // --------------------------------------------------------------------
+  // THE DETAILS PANEL — one program, opened in place under its tile.
+  //
+  // One open at a time, remembered by program key so a filter tap or the
+  // quiet background refresh redraws it still open. It is a sibling of the
+  // tile in the grid, spanning the full width, rather than something inside
+  // the tile: the tile is a button, and a panel full of links inside a
+  // button is a panel nobody can tab through. Text is large, the buttons are
+  // pills a thumb can hit, and Close, Escape or a second tap on the tile all
+  // put it away and hand focus back to the tile.
+  // --------------------------------------------------------------------
+  var openKey = '';
+
+  function detailId(key) {
+    var h = 0;
+    for (var i = 0; i < key.length; i++) h = ((h << 5) - h + key.charCodeAt(i)) | 0;
+    return 'detail-' + (h >>> 0).toString(36);
+  }
+
+  function detailsFor(key) {
+    return (DATA && DATA.details && DATA.details[key]) || {};
+  }
+
+  /** Every date this program has in the whole window, not just the filter. */
+  function allSessionsOf(group) {
+    var all = SESSIONS.filter(function (s) {
+      return (s.programKey || (s.title + '|' + s.location)) === group.key;
+    });
+    return all.length ? all : group.sessions;
+  }
+
+  function closeDetails(returnFocus) {
+    var panel = document.querySelector('#list > .detail');
+    var card = openKey ? document.querySelector('[aria-controls="' + detailId(openKey) + '"]') : null;
+    if (panel) panel.parentNode.removeChild(panel);
+    if (card) {
+      card.setAttribute('aria-expanded', 'false');
+      card.classList.remove('is-open');
+      if (returnFocus) card.focus();
+    }
+    openKey = '';
+  }
+
+  function toggleDetails(group, card) {
+    if (openKey === group.key) { closeDetails(true); return; }
+    closeDetails(false);
+    openKey = group.key;
+    card.setAttribute('aria-expanded', 'true');
+    card.classList.add('is-open');
+    var panel = detailPanel(group);
+    card.parentNode.insertBefore(panel, card.nextSibling);
+    try { panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (err) { /* old browser */ }
+    panel.focus({ preventScroll: true });
+  }
+
+  function detailPanel(group) {
+    var info = detailsFor(group.key);
+    var sessions = allSessionsOf(group);
+    var lead = leadOf({ sessions: sessions });
+    var withForm = sessions.filter(function (s) { return !!s.url; });
+    var fullDates = sessions.filter(function (s) { return s.state === 'waitlist'; });
+    var everyDateFull = withForm.length > 0 && fullDates.length === withForm.length;
+    var id = detailId(group.key);
+    var colour = locClass(group.location);
+
+    var panel = el('section', 'detail full' + (colour ? ' ' + colour : ''));
+    panel.id = id;
+    panel.tabIndex = -1;
+    panel.setAttribute('aria-labelledby', id + '-h');
+
+    var head = el('div', 'dhead');
+    var h = el('h2', '', group.title);
+    h.id = id + '-h';
+    head.appendChild(h);
+    var close = el('button', 'dclose', 'Close');
+    close.type = 'button';
+    close.setAttribute('aria-label', 'Close details for ' + group.title);
+    close.addEventListener('click', function () { closeDetails(true); });
+    head.appendChild(close);
+    panel.appendChild(head);
+
+    panel.appendChild(el('p', 'dwhen', scheduleLine({ sessions: sessions })));
+
+    var facts = el('dl', 'dfacts');
+    var fact = function (label, value) {
+      if (!value) return;
+      facts.appendChild(el('dt', '', label));
+      facts.appendChild(el('dd', '', value));
+    };
+    fact('Where', [group.location, info.room].filter(Boolean).join(' · '));
+    fact(info.leaders && info.leaders.length > 1 ? 'Led by' : 'Leader',
+      info.leaders && info.leaders.length ? info.leaders.join(', ') : '');
+    if (lead && lead.seats) fact('Next date', (lead.shortLabel || lead.dayLabel) + ' · ' + lead.seats);
+    if (facts.childNodes.length) panel.appendChild(facts);
+
+    if (info.description) panel.appendChild(el('p', 'ddesc', info.description));
+
+    var acts = el('div', 'dacts');
+    if (lead && lead.url) {
+      var signup = el('a', 'dbtn primary', everyDateFull ? 'Join the waiting list' : 'Sign up');
+      signup.href = lead.url;
+      signup.target = '_blank';
+      signup.rel = 'noopener';
+      signup.setAttribute('aria-label', (everyDateFull ? 'Join the waiting list for ' : 'Sign up for ')
+        + group.title + ', ' + (lead.dayLabel || lead.shortLabel));
+      signup.addEventListener('click', function () {
+        signup.classList.add('opening');
+        window.setTimeout(function () { signup.classList.remove('opening'); }, 2500);
+      });
+      acts.appendChild(signup);
+    }
+    if (info.interestUrl) {
+      var join = el('a', 'dbtn', 'Join the interest list');
+      join.href = info.interestUrl;
+      join.target = '_blank';
+      join.rel = 'noopener';
+      acts.appendChild(join);
+    }
+    if (acts.childNodes.length) panel.appendChild(acts);
+
+    // One plain sentence under the buttons, saying what Sign up will do —
+    // or, with no form behind the program, why there is no button at all.
+    var note = '';
+    if (!lead || !lead.url) {
+      note = lead && lead.state === 'none' ? 'No sign-up needed. Just come along.'
+        : 'Sign-up for these dates opens soon.';
+    } else if (everyDateFull) {
+      note = 'Every date is full right now. The form puts you on the waiting list.';
+    } else {
+      note = 'Sign up opens the form for ' + (lead.dayLabel || lead.shortLabel)
+        + (sessions.length > 1 ? '. Tap a date below to pick a different one.' : '.');
+    }
+    if (note) panel.appendChild(el('p', 'dnote', note));
+
+    if (sessions.length > 1) {
+      panel.appendChild(el('h3', 'dsub', 'All dates (' + sessions.length + ')'));
+      var dates = el('div', 'dates');
+      sessions.forEach(function (s) { dates.appendChild(chipFor(s)); });
+      panel.appendChild(dates);
+      if (fullDates.length && !everyDateFull) {
+        var legend = el('div', 'legend');
+        legend.appendChild(el('b', '', 'Amber'));
+        legend.appendChild(document.createTextNode(
+          ' dates are full — that form joins the waiting list.'));
+        panel.appendChild(legend);
+      }
+    }
+
+    var intro = (DATA && DATA.intro) || {};
+    if (intro.phone) {
+      var call = el('p', 'dcall');
+      call.appendChild(document.createTextNode('Questions about this program? Call '));
+      var tel = el('a', '', intro.phone);
+      tel.href = 'tel:' + String(intro.phone).replace(/[^0-9+]/g, '');
+      call.appendChild(tel);
+      call.appendChild(document.createTextNode('.'));
+      panel.appendChild(call);
+    }
+
+    panel.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' || event.key === 'Esc') {
+        event.preventDefault();
+        closeDetails(true);
+      }
+    });
+    return panel;
   }
 
   function drawIntro() {
@@ -584,7 +755,14 @@ ${embed ? '' : `  <header>
       none.appendChild(el('div', '', 'Nothing is scheduled in this date range. Try a longer one.'));
       list.appendChild(none);
     } else {
-      groups.forEach(function (group) { list.appendChild(cardFor(group)); });
+      var stillThere = false;
+      groups.forEach(function (group) {
+        list.appendChild(cardFor(group));
+        // The open panel is drawn again under its tile, so a filter tap or
+        // a background refresh never closes it under somebody reading it.
+        if (openKey === group.key) { list.appendChild(detailPanel(group)); stillThere = true; }
+      });
+      if (!stillThere) openKey = '';
     }
 
     document.getElementById('count').textContent = groups.length
@@ -736,4 +914,56 @@ ${staticCfg ? publicStaticLoaderScript() : ''}
   }
 </script>
 `;
+}
+
+/**
+ * THE DETAILS PANEL'S LOOK — its own block rather than a stanza in `91`'s
+ * shared sheet, because only this page draws it. On the shared variables, so
+ * it is the same white card, black pill and building stripe as the tiles.
+ * Large type on purpose: it is the one place on the page somebody READS
+ * rather than scans. `dense` packs the grid so the tiles beside an open one
+ * close up above the panel instead of leaving a hole.
+ */
+function publicDetailPanelStyles() {
+  return `<style>
+  #list { grid-auto-flow: row dense; }
+  .prog.is-open { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand); }
+  .detail { background: var(--card); border: 1px solid var(--brand); border-radius: var(--radius);
+            padding: 18px 20px 16px 20px; box-shadow: var(--shadow); color: var(--ink); }
+  .detail:focus { outline: none; }
+  .detail:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+  .detail.loc-green { border-left: 7px solid var(--loc-green); }
+  .detail.loc-yellow { border-left: 7px solid var(--loc-yellow); }
+  .detail .dhead { display: flex; gap: 12px; align-items: flex-start; }
+  .detail h2 { margin: 0; flex: 1; min-width: 0; font-size: 23px; line-height: 1.2; letter-spacing: -.015em; }
+  .detail .dclose { flex: 0 0 auto; border: 1px solid var(--line); background: var(--card); color: var(--ink);
+                    font: inherit; font-size: 15px; font-weight: 600; padding: 9px 16px;
+                    border-radius: 999px; cursor: pointer; }
+  .detail .dclose:hover { border-color: var(--brand); }
+  .detail .dwhen { margin: 6px 0 0 0; font-size: 17px; color: var(--muted); }
+  .detail .dfacts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px;
+                    margin: 14px 0 0 0; font-size: 17px; }
+  .detail .dfacts dt { font-weight: 700; }
+  .detail .dfacts dd { margin: 0; }
+  .detail .ddesc { margin: 14px 0 0 0; font-size: 17px; line-height: 1.55; white-space: pre-line;
+                   max-width: 70ch; }
+  .detail .dacts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+  .detail .dbtn { display: inline-block; text-decoration: none; font-size: 17px; font-weight: 700;
+                  padding: 13px 22px; border-radius: 999px; border: 2px solid var(--brand);
+                  background: var(--card); color: var(--ink); }
+  .detail .dbtn.primary { background: var(--brand); color: var(--brand-ink); }
+  .detail .dbtn.opening { opacity: .6; }
+  .detail .dnote { margin: 10px 0 0 0; font-size: 15px; color: var(--muted); }
+  .detail .dsub { margin: 18px 0 0 0; font-size: 15px; font-weight: 700; }
+  .detail .dates { margin-top: 8px; }
+  .detail .chip { font-size: 15px; padding: 9px 14px; }
+  .detail .dcall { margin: 16px 0 0 0; font-size: 15px; }
+  .detail .dcall a { color: var(--ink); font-weight: 700; text-decoration: underline; }
+  @media (max-width: 640px) {
+    .detail { padding: 16px 14px 14px 16px; }
+    .detail .dfacts { grid-template-columns: 1fr; gap: 0; }
+    .detail .dfacts dd { margin-bottom: 8px; }
+    .detail .dbtn { flex: 1 1 100%; text-align: center; }
+  }
+</style>`;
 }
