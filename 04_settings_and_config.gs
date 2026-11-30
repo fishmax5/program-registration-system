@@ -717,7 +717,7 @@ function describeLocationWithAddress(locationName) {
  * all four follow.
  */
 const CENTER_NAME = 'New Horizons Senior Center';
-const CENTER_PHONE = '(610) 664-2366';
+const CENTER_PHONE = '(610) 664-2544';
 const CENTER_EMAIL = 'info@newhorizonsseniorcenter.org';
 
 /**
