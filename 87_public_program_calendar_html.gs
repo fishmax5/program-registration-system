@@ -638,7 +638,14 @@ ${embed ? '' : `  <header>
     card.setAttribute('aria-expanded', 'true');
     card.classList.add('is-open');
     var panel = placeDetail(group, card);
-    try { panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (err) { /* old browser */ }
+    // NOT IN A CUT-OFF FRAME. scrollIntoView scrolls every box around the
+    // frame too, and the website's fixed-height box is overflow: hidden —
+    // so it scrolled inside it, cutting off the row above and pulling the
+    // fade up across the panel. The floating panel is already placed beside
+    // the tile that was tapped, so there is nothing to scroll to.
+    if (!FIT) {
+      try { panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (err) { /* old browser */ }
+    }
     panel.focus({ preventScroll: true });
   }
 
