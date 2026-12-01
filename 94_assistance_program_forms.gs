@@ -194,6 +194,8 @@ function mergeAssistanceProgramGroups(groups) {
  *   • a rolling appointment group is trimmed to assistanceFormWindow() — which
  *     is what takes last month's dates off the form when the month turns, and
  *     the only thing that does;
+ *   • a [Grouped] series the horizon touches keeps its whole run past it
+ *     (wholeGroupedRunSessions_, 24a), so its form is never half a class;
  *   • everything else is trimmed to `ordinaryEnd`, the horizon this sync has
  *     always had (SYNC_LOOKAHEAD_DAYS, rounded out to the end of its month).
  *     That bound is not new — it USED to be the end of the calendar read
@@ -234,6 +236,11 @@ function trimGroupsToFormWindows(groups, options) {
       }
       return !ordinaryEnd || start <= ordinaryEnd;
     });
+    // A [Grouped] series the horizon touches keeps its WHOLE run — one form
+    // for the class, never half of one. See 24a.
+    const whole = !rolling && group.isFixed && ordinaryEnd
+      ? wholeGroupedRunSessions_(group.sessions || [], ordinaryEnd) : kept;
+    if (whole.length > kept.length) kept.splice(0, kept.length, ...whole);
     if (kept.length === 0) return;
     group.sessions = kept;
     out.push(group);

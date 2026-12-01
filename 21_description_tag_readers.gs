@@ -905,6 +905,14 @@ function buildGroupsForWindow(eventsByCalendar, options) {
     }
   });
 
+  // The sync's own pass (no window of its own handed in): read each grouped
+  // series on past the window, so its form can carry its whole run (24a).
+  // A caller with its own window (the weekend loader, the relocator) asked
+  // for exactly that window and is left alone.
+  if (!options || options.ordinaryEnd === undefined) {
+    addGroupedRunsPastWindow_(parsedSessions, computeSyncDateRange().end);
+  }
+
   const groups = buildEventGroups(parsedSessions, options);
   warnAboutPartiallySharedPrograms(groups);
   return groups;
