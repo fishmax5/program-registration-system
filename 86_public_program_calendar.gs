@@ -11,8 +11,8 @@
 // link somebody pasted into an email six weeks ago — which, for a Regular
 // program, is last month's form.
 //
-// So this is one public, read-only page: everything running between now and
-// the end of next month, filtered to a week or a month with one tap, and every
+// So this is one public, read-only page: everything running from now to as far
+// ahead as the sync has gone, filtered to a week or a month with one tap, and every
 // session carrying the CURRENT registration link for that session. Tapping a
 // date opens the Google Form this workbook already generates and maintains for
 // it. Nothing here registers anybody, and nothing here is a second place a
@@ -128,6 +128,33 @@ function safeParsePublicPayload_(payload) {
  * is the words "View Live Form" — the link this entire page exists to hand out
  * is only in the formula.
  */
+/**
+ * THE FAR EDGE OF THE PUBLIC PAGE: every future date the session tab holds.
+ *
+ * It was the end of next month (the door's month picker, deskMonthHorizonKey),
+ * which for most of December stopped at January 31 while the sync had already
+ * written February's dates to the tab. Those dates were then nowhere on the
+ * page, not even in a search. The page now carries as far as the sync has
+ * gone (its ordinary lookahead, computeSyncDateRange), and never less than
+ * the end of next month: somebody holding a paper calendar asks about the
+ * whole of next month, and a window that stops on the 19th of it looks like
+ * a month with nothing in the back half.
+ *
+ * The sync's longer assistance window is NOT used: those rows are the
+ * by-appointment help that books far ahead, and a page full of them months
+ * out is not what a visitor is looking for.
+ */
+function publicCalendarHorizonKey_(now) {
+  const deskKey = deskMonthHorizonKey(now || new Date());
+  let syncedKey = '';
+  try {
+    syncedKey = formatDateKey(computeSyncDateRange().ordinaryEnd);
+  } catch (err) {
+    syncedKey = ''; // the sync's settings unreadable: the month picker's edge still holds
+  }
+  return syncedKey > deskKey ? syncedKey : deskKey;
+}
+
 function buildPublicProgramCalendar() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss ? ss.getSheetByName(SHEET_NAMES.PROGRAM_DASHBOARD) : null;
@@ -135,10 +162,9 @@ function buildPublicProgramCalendar() {
   const map = getIndexMap(HEADERS.All_Program_Sessions);
 
   const todayKey = formatDateKey(new Date());
-  // The same horizon the door's month picker uses, and for the same reason:
-  // somebody holding a paper calendar asks about October, and a window that
-  // stops on the 19th of it looks like a month with nothing in the back half.
-  const horizonKey = deskMonthHorizonKey(new Date());
+  // As far ahead as the session tab has been synced, and never short of the
+  // end of next month (see publicCalendarHorizonKey_).
+  const horizonKey = publicCalendarHorizonKey_(new Date());
 
   const sessions = [];
   const locations = {};
@@ -361,7 +387,7 @@ function publicLunchDayServed_(date, location) {
  * shown must not be SENT: the page is one string of HTML on the open internet,
  * and a filter in its JavaScript is not a filter.
  *
- *   - anything outside today → end of next month;
+ *   - anything outside today → publicCalendarHorizonKey_();
  *   - a row with no title, which is a half-written or half-deleted row;
  *   - a CANCELLED session (Status), which is the one status that means the
  *     thing is not happening.

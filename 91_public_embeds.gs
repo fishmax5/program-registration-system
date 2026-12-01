@@ -566,13 +566,16 @@ function publicSearchScript() {
     });
     return link;
   }
-  function drawSearchBar(resultCount) {
+  // scope: optional words after the term, saying where the search looked
+  // ("on every upcoming date") when that is wider than what the page shows.
+  function drawSearchBar(resultCount, scope) {
     var bar = document.getElementById('qbar');
     var term = String(view.q || '').trim();
     bar.textContent = '';
     if (!term || !DATA || DATA.ok === false) { bar.style.display = 'none'; return; }
     bar.style.display = 'block';
-    bar.appendChild(document.createTextNode('Showing programs matching "' + term + '" \\u00b7 '
+    bar.appendChild(document.createTextNode('Showing programs matching "' + term + '"'
+      + (scope ? ' ' + scope : '') + ' \\u00b7 '
       + (resultCount === 1 ? '1 result' : resultCount + ' results') + ' \\u00b7 '));
     bar.appendChild(clearSearchLink());
   }
