@@ -1072,9 +1072,20 @@ function refreshOneFormDateLabels(formId, sessionRows, map, context) {
     { form, force: questionsChanged > 0, context,
       shape: formLunchShapeKey(formContext, lunchDateLabels.length > 0) });
 
+  // THE Program_Questions ROWS TOO, after the labels so a question is placed
+  // against the form's settled items. A no-op once the form already carries
+  // them (fingerprinted inside syncCustomQuestionsOnForm()).
+  let customChanged = 0;
+  try {
+    const asked = formQuestionWork_(formId, formContext);
+    if (asked) customChanged = syncCustomQuestionsOnForm(form, formContext, asked.matching);
+  } catch (err) {
+    log(`⚠️ Could not re-check the program questions on form ${formId} after a ${context} (${err}).`);
+  }
+
   return {
     failed: false,
-    written: labelsWritten || descriptionWritten || questionsChanged > 0,
+    written: labelsWritten || descriptionWritten || questionsChanged > 0 || customChanged > 0,
     lunchDates: lunchDateLabels.length
   };
 }

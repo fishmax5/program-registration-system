@@ -1255,3 +1255,7 @@ Once the sync's lookahead touches any date of a [Grouped] series, its form carri
 ### A Program_Questions keyword found in a title names the program (53 — December 2026)
 
 On Program_Questions, a row's Program column used to need an exact title match even when its Match_Keywords named the class, so rows for "Friday T'ai Chi" never reached "Friday T'ai Chi (Winter)". Now a keyword found inside one of a form's program titles (compared as titles are: case, spaces and apostrophes ignored) satisfies the Program column, and such a row is not reported as unmatched. A keyword that only hits a bracket tag or a building still narrows without widening: "Book Club" + "zoom" means the Zoom Book Club only. Tests: `tests/assistance_and_questions.test.js`.
+
+### The hourly form check brings Program_Questions rows onto every form (31 — December 2026)
+
+Program_Questions items used to reach a form only when it was built, gained a date, or somebody pressed Programs & Forms ▸ Update Program Questions on Forms. A [Grouped] form whose whole run was already listed never picked up a row that newly matched it. `refreshFormShapeForAllForms` (31) now also asks `formQuestionWork_` (a fingerprint compare against `getAppliedCustomQuestions()`, no FormApp call) and opens the form only when its questions are out of date; a form that wants none and never had any is never opened. Same per-run cap as the description check. `refreshOneFormDateLabels` (11) re-checks them too. Tests: `tests/hourly_questions.test.js`.
