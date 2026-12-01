@@ -620,5 +620,9 @@ ok('...a tap on the shade behind it closes it, and a redraw puts it back',
   fitHtml.indexOf("shade.addEventListener('click', function () { closeDetails(true); });") !== -1
   && fitHtml.indexOf('removeFloating();') !== -1);
 
+ok('...and never scrolls the website\'s fixed-height box (it is overflow: hidden)',
+  /if \(!FIT\) \{\s*try \{ panel\.scrollIntoView/.test(fitHtml)
+  && (fitHtml.match(/panel\.scrollIntoView/g) || []).length === 1);
+
 console.log(fail ? `\n${fail} failed` : '\nAll public calendar checks passed');
 process.exit(fail ? 1 : 0);
