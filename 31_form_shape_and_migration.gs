@@ -56,11 +56,20 @@ function refreshFormShapeForAllForms(registrySheet) {
       // fingerprint of its own — a hash compare, and a form opened only when
       // the text it should carry has changed. This is also how every live form
       // picks the calendar text up the first time, inside this pass's cap.
+      //
+      // AND THE QUESTIONS (Dec 2026). The Program_Questions rows reached a form
+      // only when it gained a date, was built, or somebody pressed "Update
+      // Program Questions on Forms". A form whose dates were all already on it
+      // (a [Grouped] session fully listed) never picked up a row that newly
+      // matched it, sync after sync. Same bargain as the description: a hash
+      // compare, and the form opened only when its questions are out of date.
+      const asked = formQuestionWork_(formId, formContext);
       const described = formDescriptionWork_(formId, formContext);
-      if (!described) return;
+      if (!asked && !described) return;
       if (opened >= FORM_SHAPE_CHECK_MAX_FORMS_PER_RUN) { deferred++; return; }
       opened++;
-      syncFormDescriptionFromContext(formId, formContext, described.matching);
+      if (asked) syncFormQuestionsFromContext_(formId, formContext, asked.matching);
+      if (described) syncFormDescriptionFromContext(formId, formContext, described.matching);
       return;
     }
     if (opened >= FORM_SHAPE_CHECK_MAX_FORMS_PER_RUN) { deferred++; return; }
@@ -89,6 +98,37 @@ function formDescriptionWork_(formId, formContext) {
   } catch (err) {
     log(`Could not work out the description for form ${formId} (${err}) — left as it is.`);
     return null;
+  }
+}
+
+/**
+ * { matching } when the Program_Questions rows this form should carry differ
+ * from what this system last put on it, null when they do not. A form that
+ * wants none and was never given any is null too, so the thousands of forms
+ * with no extra questions are never opened for this.
+ */
+function formQuestionWork_(formId, formContext) {
+  try {
+    const matching = questionsForFormContext(getProgramQuestionSpecs(), formContext);
+    const wanted = matching.filter(spec => !questionTypeIsDescription(spec.kind));
+    const applied = getAppliedCustomQuestions()[formId];
+    const everAsked = !!applied && (applied.titles || []).length > 0;
+    if (wanted.length === 0 && !everAsked) return null;
+    const fingerprint = computeCustomQuestionFingerprint(wanted);
+    return applied && applied.fingerprint === fingerprint ? null : { matching };
+  } catch (err) {
+    log(`Could not work out the questions for form ${formId} (${err}) — left as they are.`);
+    return null;
+  }
+}
+
+/** The hourly check's visit for questions. Guarded: one form must not cost the pass the rest. */
+function syncFormQuestionsFromContext_(formId, formContext, matching) {
+  try {
+    return syncCustomQuestionsOnForm(openFormCached(formId), formContext, matching);
+  } catch (err) {
+    log(`Could not bring the questions on form ${formId} into line with ${SHEET_NAMES.PROGRAM_QUESTIONS} (${err}).`);
+    return 0;
   }
 }
 
