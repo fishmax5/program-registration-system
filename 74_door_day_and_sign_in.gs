@@ -406,6 +406,8 @@ function readWalkInDay(location, dateKeyOverride) {
   const mealType = meal ? String(meal.type || '').trim() : '';
   hosted.sort((a, b) => a.name.localeCompare(b.name));
   programs.sort((a, b) => (a.order - b.order) || a.title.localeCompare(b.title));
+  const past = foldPastRegistrants(pastRows, programs, peopleByKey);
+  const members = readWalkInMembers();
 
   return {
     location: loc,
@@ -427,11 +429,18 @@ function readWalkInDay(location, dateKeyOverride) {
       value: sessionValue(lunchTitle)
     },
     people: hosted,
-    past: foldPastRegistrants(pastRows, programs, peopleByKey),
-    members: readWalkInMembers(),
+    past,
+    members,
     // The ask-once interest-list question (99zzh): the lists, and the masked
-    // address of every member not yet asked. Null when there are no lists.
-    interest: emailGroupsDoorInfo(readWalkInMembers()),
+    // address of everybody not yet asked. EVERYBODY the door can sign in by
+    // name — the roll, today's registrants (and the guests folded under
+    // them), the recent regulars — because a registrant the roll has never
+    // seen still gave an address on their form, and the pop-up should show
+    // that one rather than ask them to type it. Null when there are no lists.
+    interest: emailGroupsDoorInfo(members
+      .concat(hosted)
+      .concat(...hosted.map(p => p.guests || []))
+      .concat(past)),
     readAt: Utilities.formatDate(new Date(), TIMEZONE, 'h:mm a')
   };
 }

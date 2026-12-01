@@ -357,5 +357,35 @@ ok('a sign-in turns the name green before the server answers', /markSignedInLoca
 ok('the idle list is re-read on a timer', /setInterval\(function \(\) \{/.test(page));
 ok('the walk-in screen can add guests, sent as the party', /Add a guest/.test(page) && /party: guests/.test(page));
 
+// ---------------------------------------------------------------------------
+// The interest-list pop-up (99zzh), Dec 2026: the regexes AS SERVED. The page
+// is a template literal, which eats a lone backslash; written singly, the name
+// key reached the tablet as /s+/g (so "Jess Moss" never matched the server's
+// key and was asked to type an address the workbook already had) and the
+// email check refused any address with an "s" in it.
+// ---------------------------------------------------------------------------
+{
+  const grab = name => {
+    const at = page.indexOf('function ' + name + '(');
+    const end = page.indexOf('\n  }\n', at);
+    return (at === -1 || end === -1) ? '' : page.slice(at, end + 4);
+  };
+  const keySrc = grab('interestNameKey');
+  ok('the served name key is found', !!keySrc);
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(keySrc, ctx);
+  ok('the served name key matches the server\'s for a name full of s\'s',
+    ctx.interestNameKey('  Jess   Moss ') === sandbox.normalizeNameKey('  Jess   Moss '));
+  const mailRe = /var mailOk = !mail \|\| (\/.*\/)\.test\(/.exec(page);
+  ok('the served email check is found', !!mailRe);
+  if (mailRe) {
+    const re = vm.runInNewContext(mailRe[1]);
+    ok('the served email check takes an address with an s in it', re.test('jess.moss@gmail.com'));
+    ok('and still refuses one with a space or no dot', !re.test('jess moss@gmail.com') && !re.test('jess@gmailcom'));
+  }
+  ok('asked-already comes from the server\'s done map', /info\.done\s*\?\s*!!info\.done\[key\]/.test(page));
+}
+
 console.log(fail ? `\n${fail} FAILURE(S)` : '\nall passed');
 process.exit(fail ? 1 : 0);

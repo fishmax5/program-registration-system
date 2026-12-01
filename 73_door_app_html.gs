@@ -2215,15 +2215,24 @@ function buildDoorAppHtml(options) {
   }
 
   // THE ASK-ONCE INTEREST-LIST QUESTION (99zzh). DAY.interest carries the
-  // lists and, for every member NOT yet asked, their address masked ('' when
-  // the roll has none). A member missing from that map has been asked; a name
-  // the roll has never seen is asked, with the address they just typed. One
-  // answer per person per tablet session is remembered here as well, so the
-  // 30-second re-read cannot ask again before the server has heard.
+  // lists; in ask, for everybody NOT yet asked, the address the workbook
+  // already has for them, masked ('' when neither the roll nor any of their
+  // registrations has one); and in done, every name already asked. A name in
+  // neither is one the server never saw (a walk-in), asked with the address
+  // they just typed. One answer per person per tablet session is remembered
+  // here as well, so the 30-second re-read cannot ask again before the server
+  // has heard.
+  //
+  // THE BACKSLASHES ARE DOUBLED ON PURPOSE. This whole page is a template
+  // literal, which eats a lone backslash: written singly, this regex reached
+  // the tablet as /s+/g, folded every "s" in a name to a space, and so never
+  // matched the server's key — the pop-up asked "Jess Smith" to type an
+  // address it already had, and the box below refused any address with an
+  // "s" in it. tests/door_app.test.js reads the served page to hold this.
   var INTEREST_ASKED = {};
   var INTEREST_IDLE_MS = 45000;
   function interestNameKey(name) {
-    return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    return String(name || '').trim().replace(/\\s+/g, ' ').toLowerCase();
   }
   function maskTyped(email) {
     var e = String(email || '').trim().toLowerCase();
@@ -2241,9 +2250,13 @@ function buildDoorAppHtml(options) {
     var key = interestNameKey(payload.name);
     if (!key || INTEREST_ASKED[key]) return next();
     var ask = info.ask || {};
-    var onRoll = (DAY.members || []).some(function (m) { return m.key === key; });
     var hasEntry = Object.prototype.hasOwnProperty.call(ask, key);
-    if (onRoll && !hasEntry) return next();
+    // Asked already? done says so for anybody the server looked at; a page
+    // served before done existed falls back to "on the roll and not in ask".
+    var asked = info.done
+      ? !!info.done[key]
+      : (!hasEntry && (DAY.members || []).some(function (m) { return m.key === key; }));
+    if (asked) return next();
     var masked = hasEntry && ask[key] ? ask[key] : maskTyped(payload.email);
     var typedEmail = hasEntry && ask[key] ? '' : String(payload.email || '').trim();
 
@@ -2311,7 +2324,7 @@ function buildDoorAppHtml(options) {
     }
     function refresh() {
       var any = ticks.some(function (t) { return t.checked; });
-      var mailOk = !mail || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail.value.trim());
+      var mailOk = !mail || /^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(mail.value.trim());
       yes.disabled = !(any && mailOk);
     }
     ticks.forEach(function (t) { t.onchange = refresh; });

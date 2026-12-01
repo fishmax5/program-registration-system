@@ -892,25 +892,105 @@ function memberRollEmailIndex_() {
 }
 
 /**
- * What the door's day payload carries for the question (74): the lists, and
- * for every member NOT yet asked their masked address ('' when there is none).
- * Null when there are no interest lists, so the door never asks. Never throws.
+ * { nameKey: email } off the registrant rows (All_Registrants): the address
+ * on each person's NEWEST row that has a plausible one. Pure, for tests.
+ *
+ * WHY THE REGISTRATIONS AND NOT ONLY THE ROLL. Member_Roll is written by the
+ * door and the desk, and many of its Email cells are blank — but most of
+ * those people gave an address on a registration form. Reading only the roll
+ * made the door ask somebody who registered last week to type an address the
+ * workbook already holds, on a tablet, standing up. A GUEST row is skipped:
+ * its Email cell can be the host's, and a list joined in a guest's name must
+ * not quietly go to the person who brought them.
  */
-function emailGroupsDoorInfo(members) {
+function registrantEmailIndexFromRows_(rows, map) {
+  const out = {};
+  const newest = {};
+  if (!map || map['Email'] === undefined || map['Name'] === undefined) return out;
+  (rows || []).forEach(row => {
+    if (map['Person_Type'] !== undefined && /^guest$/i.test(String(row[map['Person_Type']] || '').trim())) return;
+    const key = normalizeNameKey(row[map['Name']]);
+    if (!key) return;
+    const email = normalizeGroupEmail_(row[map['Email']]);
+    if (!email || !isPlausibleEmail(email)) return;
+    const d = map['Event_Date'] === undefined ? null : coerceDate(row[map['Event_Date']]);
+    const stamp = d && !isNaN(d.getTime()) ? d.getTime() : -Infinity;
+    if (out[key] && stamp <= newest[key]) return;
+    out[key] = email;
+    newest[key] = stamp;
+  });
+  return out;
+}
+
+/**
+ * The same, read off the workbook. Goes through getSectionedRowValues (08)
+ * with the very arguments the door's day scan (74) uses, so while the door
+ * builds its day this is the execution cache's copy, not a second read.
+ * Never throws: an unreadable tab is an empty index, which is the old door.
+ */
+function registrantEmailIndex_() {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheet = ss ? ss.getSheetByName(SHEET_NAMES.REGISTRANT_DASH) : null;
+    if (!sheet) return {};
+    const headers = HEADERS.All_Registrants;
+    return registrantEmailIndexFromRows_(getSectionedRowValues(sheet, headers, 'Event_ID'), getIndexMap(headers));
+  } catch (err) {
+    log(`ℹ️ Could not read registrant emails (${err}).`);
+    return {};
+  }
+}
+
+/**
+ * The address the door would use for each name: Member_Roll's first (the
+ * office's own record, and what staff correct by hand), then the newest
+ * registration's for anybody the roll has none for. The question and the
+ * answer go through the same order, so the address the pop-up shows masked
+ * is the address the answer is written with.
+ */
+function doorEmailIndex_() {
+  const out = Object.assign({}, registrantEmailIndex_());
+  const roll = memberRollEmailIndex_();
+  Object.keys(roll).forEach(k => { out[k] = roll[k]; });
+  return out;
+}
+
+/** The one address the door would use for one name ('' when none is known). */
+function doorEmailForName_(name) {
+  const key = normalizeNameKey(name);
+  if (!key) return '';
+  return memberRollEmailIndex_()[key] || registrantEmailIndex_()[key] || '';
+}
+
+/**
+ * What the door's day payload carries for the question (74): the lists; for
+ * every person NOT yet asked, their masked address ('' when none is known);
+ * and `done`, every name looked at here and found already asked.
+ *
+ * `people` is everybody the door can sign in by name — the roll, today's
+ * registrants and the recent regulars — so a registrant the roll has never
+ * seen gets their registration's address too, and `done` lets the page tell
+ * "asked already" from "a name the server never saw" (a walk-in, who is asked
+ * with the address they just typed). Null when there are no interest lists,
+ * so the door never asks. Never throws.
+ */
+function emailGroupsDoorInfo(people) {
   try {
     const lists = activeInterestGroups_();
     if (!lists.length) return null;
     const asked = interestAskedIndex_();
-    const emails = memberRollEmailIndex_();
+    const emails = doorEmailIndex_();
     const ask = {};
-    (members || []).forEach(m => {
-      const key = m.key || normalizeNameKey(m.name);
-      if (!key || asked.names[key]) return;
+    const done = {};
+    (people || []).forEach(m => {
+      const key = (m && m.key) || normalizeNameKey(m && m.name);
+      if (!key || ask[key] !== undefined || done[key]) return;
+      if (asked.names[key]) { done[key] = true; return; }
       const email = emails[key] || '';
-      if (email && asked.emails[email]) return;
+      if (email && asked.emails[email]) { done[key] = true; return; }
       ask[key] = email ? maskEmailForDisplay(email) : '';
     });
-    return { lists: lists.map(l => ({ group: l.group, label: l.label })), ask: ask };
+    return { lists: lists.map(l => ({ group: l.group, label: l.label })), ask: ask, done: done };
   } catch (err) {
     log(`ℹ️ The door's interest question was left out (${err}).`);
     return null;
@@ -952,7 +1032,10 @@ function applyInterestAnswer(args) {
   const name = String(a.name || '').trim();
   if (!name) return { ok: false, message: 'No name.' };
   const typed = normalizeGroupEmail_(a.email);
-  const email = typed && isPlausibleEmail(typed) ? typed : (memberRollEmailIndex_()[normalizeNameKey(name)] || '');
+  // Typed first (a walk-in's, or the box the pop-up asked them to fill), then
+  // the address the pop-up showed them masked: the roll's, then the newest
+  // registration's (doorEmailForName_).
+  const email = typed && isPlausibleEmail(typed) ? typed : doorEmailForName_(name);
   const source = String(a.source || GROUP_REQUEST_SOURCES.DOOR);
   if (a.skip || !Array.isArray(a.groups) || !a.groups.length) {
     appendRowsToTab_(SHEET_NAMES.GROUP_REQUESTS, HEADERS.Group_Requests, [newGroupRequest_({
