@@ -197,6 +197,17 @@ const rows = [
     Event_Date: lastDayOfNextMonth, Location: 'Ashbridge', Clean_Title: 'Tai Chi',
     Event_Time: '10:00 AM', Status: '🟢 Open', Event_ID: 'EV5'
   }),
+  // The last day the sync has written to the tab (its ordinary lookahead),
+  // which for most of a month is PAST the end of next month: February's
+  // dates, in December. They belong on the page, where a search can find them.
+  row({
+    Event_Date: (() => {
+      const end = sandbox.computeSyncDateRange().ordinaryEnd;
+      return new Date(end.getFullYear(), end.getMonth(), end.getDate(), 9, 30);
+    })(),
+    Location: 'Ashbridge', Clean_Title: 'Synced Ahead', Event_Time: '9:30 AM',
+    Status: '🟢 Open', Event_ID: 'EV5B'
+  }),
   row({ Event_Date: dayAt(-3), Location: 'Narberth', Clean_Title: 'Last Week', Event_ID: 'EV6' }),
   row({ Event_Date: dayAt(400), Location: 'Narberth', Clean_Title: 'Next Year', Event_ID: 'EV7' }),
   row({
@@ -244,7 +255,7 @@ ok('and never the words the cell displays',
 // 3. Which rows are on the page at all, and which carry a link.
 // ---------------------------------------------------------------------------
 ok('a past session is not on the page', !byTitle('Last Week'));
-ok('a session past the end of next month is not on the page', !byTitle('Next Year'));
+ok('a session past what the sync has written is not on the page', !byTitle('Next Year'));
 ok('a cancelled session is not on the page', !byTitle('Called Off'));
 ok('a no-registration session IS on the page', !!byTitle('Open Studio'));
 ok('...and carries no link', byTitle('Open Studio').url === '');
@@ -294,8 +305,13 @@ ok('every session carries the short date label a chip is drawn with',
 // 4. The window and the ordering.
 // ---------------------------------------------------------------------------
 ok('the window starts today', snap.todayKey === sandbox.formatDateKey(new Date()));
-ok('and ends at the end of next month',
-  snap.horizonKey === sandbox.deskMonthHorizonKey(new Date()));
+const syncedEndKey = sandbox.formatDateKey(sandbox.computeSyncDateRange().ordinaryEnd);
+const deskEndKey = sandbox.deskMonthHorizonKey(new Date());
+ok('and ends as far ahead as the sync has gone',
+  snap.horizonKey === (syncedEndKey > deskEndKey ? syncedEndKey : deskEndKey));
+ok('...never before the end of next month', snap.horizonKey >= deskEndKey);
+ok('a date on the sync\'s last day is on the page, where a search can find it',
+  !!byTitle('Synced Ahead'));
 ok('sessions come back in date order',
   snap.sessions.every((s, i) => i === 0 || snap.sessions[i - 1].dateKey <= s.dateKey));
 ok('only the buildings that have something on are offered as filters',
@@ -623,6 +639,17 @@ ok('...a tap on the shade behind it closes it, and a redraw puts it back',
 ok('...and never scrolls the website\'s fixed-height box (it is overflow: hidden)',
   /if \(!FIT\) \{\s*try \{ panel\.scrollIntoView/.test(fitHtml)
   && (fitHtml.match(/panel\.scrollIntoView/g) || []).length === 1);
+
+// ---------------------------------------------------------------------------
+// 12. A search looks at every upcoming date, whatever range is pressed: the
+//     page opens on this week, and "tai chi" typed in December must still
+//     find January's classes. Without a search the range still decides.
+// ---------------------------------------------------------------------------
+const plainHtml = realBuildCalendarHtml(dsnap, {});
+ok('a search ignores the range; no search keeps it',
+  plainHtml.indexOf("var last = view.days && !searchWords().length ? keyPlusDays(todayKey(), view.days - 1) : '';") !== -1);
+ok('...and the search bar says it looked at every upcoming date',
+  plainHtml.indexOf("drawSearchBar(groups.length, 'on every upcoming date');") !== -1);
 
 console.log(fail ? `\n${fail} failed` : '\nAll public calendar checks passed');
 process.exit(fail ? 1 : 0);

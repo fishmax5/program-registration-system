@@ -255,7 +255,11 @@ ${embed ? '' : `  <header>
   // The filter — one pass, no allocation per keystroke beyond the result.
   // --------------------------------------------------------------------
   function visible() {
-    var last = view.days ? keyPlusDays(todayKey(), view.days - 1) : '';
+    // A SEARCH LOOKS AT EVERY DATE, whatever range is pressed (Dec 2026). The
+    // page opens on this week, and a visitor typing "tai chi" in December was
+    // told nothing matched January's classes because they were not this week.
+    // The range buttons still decide what the page shows without a search.
+    var last = view.days && !searchWords().length ? keyPlusDays(todayKey(), view.days - 1) : '';
     var out = [];
     for (var i = 0; i < SESSIONS.length; i++) {
       var s = SESSIONS[i];
@@ -840,7 +844,7 @@ ${embed ? '' : `  <header>
     [7, 31, 0].forEach(function (d) {
       document.getElementById('r' + d).setAttribute('aria-pressed', view.days === d ? 'true' : 'false');
     });
-    drawSearchBar(groups.length);
+    drawSearchBar(groups.length, 'on every upcoming date');
     postHeight();
   }
 
