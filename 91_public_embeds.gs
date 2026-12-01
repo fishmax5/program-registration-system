@@ -651,11 +651,13 @@ function publicStaticParamsScript(dataUrl) {
   return `<script>
   var PUBLIC_SPANS = ${spans};
   var PUBLIC_QUERY_MAX = ${PUBLIC_CALENDAR_SEARCH_MAX_CHARS};
+  var PUBLIC_FIT_MIN = ${PUBLIC_CALENDAR_FIT_MIN_PX};
+  var PUBLIC_FIT_MAX = ${PUBLIC_CALENDAR_FIT_MAX_PX};
   function publicStaticParams() {
     var sp = null;
     try { sp = new URLSearchParams(window.location.search); } catch (err) { sp = null; }
     function get(name) { var v = sp ? sp.get(name) : null; return v === null ? '' : String(v); }
-    var out = { embed: false, location: '', span: '', query: '' };
+    var out = { embed: false, location: '', span: '', query: '', fit: 0 };
     if (!sp) return out;
     if (sp.has('embed')) {
       var e = get('embed').trim().toLowerCase();
@@ -665,6 +667,11 @@ function publicStaticParamsScript(dataUrl) {
     var asked = (get('span') || get('range')).trim().toLowerCase();
     if (Object.prototype.hasOwnProperty.call(PUBLIC_SPANS, asked)) out.span = PUBLIC_SPANS[asked];
     out.query = get('q').replace(/\\s+/g, ' ').trim().slice(0, PUBLIC_QUERY_MAX).trim();
+    if (sp.has('fit')) {
+      var f = get('fit').trim().toLowerCase().replace(/px$/, '');
+      var n = /^[0-9]{1,5}$/.test(f) ? Number(f) : 0;
+      if (n >= PUBLIC_FIT_MIN && n <= PUBLIC_FIT_MAX) out.fit = n;
+    }
     return out;
   }
   try {
@@ -706,7 +713,8 @@ function publicStaticBootVars(cfg) {
   var EMBED = JSON.parse(${shared});
   EMBED.embed = PARAMS.embed;
   EMBED.location = '';
-  EMBED.query = PARAMS.query;`;
+  EMBED.query = PARAMS.query;
+  EMBED.fit = PARAMS.fit;`;
 }
 
 /** The Apps Script form's starting state — what the pages have always done. */

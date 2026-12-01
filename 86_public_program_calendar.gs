@@ -596,8 +596,30 @@ function publicCalendarViewOptions(params) {
     // said by two different people, so they are read by one function
     // (publicCalendarSpanRequested_, in 91) and a spelling that works in a
     // newsletter works in an iframe without anybody having to know it should.
-    span: publicCalendarSpanRequested_(p)
+    span: publicCalendarSpanRequested_(p),
+    // ?fit=750 — THE HOME PAGE'S EMBED, cut off by the website at that many
+    // pixels. A details panel there floats inside the visible part instead of
+    // opening below its tile, where it would be cut off (87, placeDetail).
+    fit: publicCalendarFitRequested_(p)
   };
+}
+
+/** The smallest and largest ?fit= a page believes; anything else is "not cut off". */
+const PUBLIC_CALENDAR_FIT_MIN_PX = 300;
+const PUBLIC_CALENDAR_FIT_MAX_PX = 3000;
+
+/**
+ * HOW TALL THE WEBSITE LETS THE FRAME BE, when it cuts it off: ?fit=750 (or
+ * 750px). 0 means the frame grows to fit the page, which is every embed
+ * except one inside a fixed-height box.
+ */
+function publicCalendarFitRequested_(params) {
+  const p = params || {};
+  if (!Object.prototype.hasOwnProperty.call(p, 'fit')) return 0;
+  const raw = String(p.fit === undefined || p.fit === null ? '' : p.fit).trim().toLowerCase().replace(/px$/, '');
+  if (!/^[0-9]{1,5}$/.test(raw)) return 0;
+  const n = Number(raw);
+  return n >= PUBLIC_CALENDAR_FIT_MIN_PX && n <= PUBLIC_CALENDAR_FIT_MAX_PX ? n : 0;
 }
 
 /** The ?q= search term of a request: a string, trimmed, one space between words, capped. */

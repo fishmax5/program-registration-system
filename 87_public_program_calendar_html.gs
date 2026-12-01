@@ -120,6 +120,7 @@ function buildPublicCalendarHtml(snapshot, options) {
     location: pinnedLocation,
     message: PUBLIC_CALENDAR_EMBED_MESSAGE,
     query: String(opts.query || ''),
+    fit: publicCalendarFitRequested_({ fit: opts.fit }),
     clearUrl: PUBLIC_CALENDAR_SEARCH_HOME_URL
   })).replace(/</g, '\\u003c');
 
@@ -568,10 +569,60 @@ ${embed ? '' : `  <header>
     return all.length ? all : group.sessions;
   }
 
+  // --------------------------------------------------------------------
+  // A FRAME THE WEBSITE CUTS OFF (?fit=750 — the home page). There the
+  // frame is as tall as the page but the website shows only its top 750px,
+  // with a fade over the last 80, so a panel opened below a tile was drawn
+  // where nobody could see it. In that one case the panel FLOATS: over the
+  // tiles, beside the one tapped, kept inside the visible part, and
+  // scrolling inside itself when it is longer than that. A shade behind it
+  // closes it on a tap. Every other embed opens it in place, as before.
+  // --------------------------------------------------------------------
+  var FIT = EMBED.embed && EMBED.fit > 0 ? EMBED.fit : 0;
+  var FIT_FADE_PX = 80;
+
+  function removeFloating() {
+    ['.detail.is-floating', '.detail-shade'].forEach(function (sel) {
+      var node = document.querySelector(sel);
+      if (node) node.parentNode.removeChild(node);
+    });
+    var wrap = document.querySelector('.wrap');
+    if (wrap) wrap.style.minHeight = '';
+  }
+
+  function placeDetail(group, card) {
+    var panel = detailPanel(group);
+    if (!FIT) {
+      card.parentNode.insertBefore(panel, card.nextSibling);
+      return panel;
+    }
+    removeFloating();
+    var wrap = document.querySelector('.wrap');
+    // A short schedule still gets the whole visible box to float in.
+    if (wrap) wrap.style.minHeight = FIT + 'px';
+    var bottom = FIT - FIT_FADE_PX;
+    panel.className += ' is-floating';
+    panel.style.maxHeight = Math.max(200, bottom - 16) + 'px';
+    var shade = el('div', 'detail-shade');
+    shade.style.height = Math.max(FIT, document.documentElement.scrollHeight) + 'px';
+    shade.addEventListener('click', function () { closeDetails(true); });
+    document.body.appendChild(shade);
+    document.body.appendChild(panel);
+    var x = window.pageXOffset || 0, y = window.pageYOffset || 0;
+    var area = document.getElementById('list').getBoundingClientRect();
+    var tile = card.getBoundingClientRect();
+    var top = Math.min(tile.top + y, bottom - panel.offsetHeight - 8);
+    panel.style.top = Math.max(8, top) + 'px';
+    panel.style.left = (area.left + x) + 'px';
+    panel.style.width = area.width + 'px';
+    return panel;
+  }
+
   function closeDetails(returnFocus) {
-    var panel = document.querySelector('#list > .detail');
+    var panel = document.querySelector('.detail');
     var card = openKey ? document.querySelector('[aria-controls="' + detailId(openKey) + '"]') : null;
     if (panel) panel.parentNode.removeChild(panel);
+    removeFloating();
     if (card) {
       card.setAttribute('aria-expanded', 'false');
       card.classList.remove('is-open');
@@ -586,8 +637,7 @@ ${embed ? '' : `  <header>
     openKey = group.key;
     card.setAttribute('aria-expanded', 'true');
     card.classList.add('is-open');
-    var panel = detailPanel(group);
-    card.parentNode.insertBefore(panel, card.nextSibling);
+    var panel = placeDetail(group, card);
     try { panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (err) { /* old browser */ }
     panel.focus({ preventScroll: true });
   }
@@ -742,6 +792,7 @@ ${embed ? '' : `  <header>
     groups.forEach(function (g) { rows = rows.concat(g.sessions); });
 
     list.textContent = '';
+    removeFloating();
     if (!DATA || DATA.ok === false) {
       var warn = el('div', 'notice full', DATA && DATA.message
         ? DATA.message
@@ -756,13 +807,20 @@ ${embed ? '' : `  <header>
       list.appendChild(none);
     } else {
       var stillThere = false;
+      var floatAgain = null;
       groups.forEach(function (group) {
-        list.appendChild(cardFor(group));
+        var card = cardFor(group);
+        list.appendChild(card);
         // The open panel is drawn again under its tile, so a filter tap or
         // a background refresh never closes it under somebody reading it.
-        if (openKey === group.key) { list.appendChild(detailPanel(group)); stillThere = true; }
+        if (openKey === group.key) {
+          stillThere = true;
+          if (FIT) floatAgain = { group: group, card: card };
+          else list.appendChild(detailPanel(group));
+        }
       });
       if (!stillThere) openKey = '';
+      if (floatAgain) placeDetail(floatAgain.group, floatAgain.card);
     }
 
     document.getElementById('count').textContent = groups.length
@@ -931,6 +989,9 @@ function publicDetailPanelStyles() {
   .detail { background: var(--card); border: 1px solid var(--brand); border-radius: var(--radius);
             padding: 18px 20px 16px 20px; box-shadow: var(--shadow); color: var(--ink); }
   .detail:focus { outline: none; }
+  .detail.is-floating { position: absolute; z-index: 20; margin: 0; box-sizing: border-box;
+    overflow-y: auto; -webkit-overflow-scrolling: touch; box-shadow: 0 14px 44px rgba(0,0,0,.28); }
+  .detail-shade { position: absolute; left: 0; top: 0; right: 0; z-index: 19; background: rgba(0,0,0,.18); }
   .detail:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
   .detail.loc-green { border-left: 7px solid var(--loc-green); }
   .detail.loc-yellow { border-left: 7px solid var(--loc-yellow); }

@@ -406,6 +406,7 @@ sandbox.buildCancelPageHtml = () => 'PAGE:cancel';
 sandbox.readyCheckInSessionIndex = () => ({ sessions: [] });
 sandbox.buildCheckInHtml = () => 'PAGE:roster';
 sandbox.buildDoorAppHtml = () => 'PAGE:door';
+const realBuildCalendarHtml = sandbox.buildPublicCalendarHtml; // section 11 draws real pages
 sandbox.buildPublicCalendarHtml = () => 'PAGE:public';
 
 ['public', 'calendar', 'programs', 'events', 'signup', 'sign-up', 'signups', 'PUBLIC']
@@ -516,7 +517,8 @@ ok('...closes with Escape and a Close button, handing focus back to the tile',
   html.indexOf("event.key === 'Escape'") !== -1 && html.indexOf("'dclose', 'Close'") !== -1
   && html.indexOf('if (returnFocus) card.focus();') !== -1);
 ok('...stays open across a redraw',
-  html.indexOf('if (openKey === group.key) { list.appendChild(detailPanel(group));') !== -1);
+  html.indexOf('else list.appendChild(detailPanel(group));') !== -1
+  && html.indexOf('if (floatAgain) placeDetail(floatAgain.group, floatAgain.card);') !== -1);
 ok('...and is styled large for reading',
   /\.detail \.ddesc \{[^}]*font-size: 17px/.test(html));
 
@@ -593,6 +595,30 @@ try { survived = sandbox.buildPublicProgramCalendar(); } catch (e) { survived = 
 ok('an unreadable tab costs a line of the panel, never the schedule',
   survived && survived.ok && survived.sessions.length === dsnap.sessions.length
   && survived.details[tcKey] && survived.details[tcKey].description && !survived.details[tcKey].room);
+
+// ---------------------------------------------------------------------------
+// 11. A frame the website cuts off (?fit=750, the home page): the panel
+//     floats inside the part that shows instead of opening below its tile.
+// ---------------------------------------------------------------------------
+const fitOpts = q => sandbox.publicCalendarViewOptions(q).fit;
+ok('?fit= is a height in pixels, inside sane bounds; anything else is 0',
+  fitOpts({ fit: '750' }) === 750 && fitOpts({ fit: ' 750PX ' }) === 750
+  && fitOpts({}) === 0 && fitOpts({ fit: '' }) === 0 && fitOpts({ fit: 'tall' }) === 0
+  && fitOpts({ fit: '50' }) === 0 && fitOpts({ fit: '99999' }) === 0 && fitOpts({ fit: '7.5e2' }) === 0);
+const fitHtml = realBuildCalendarHtml(dsnap, { embed: true, fit: 750, span: 'all' });
+ok('the page is told the height, through EMBED, and a bad one becomes 0',
+  fitHtml.indexOf('\\"fit\\":750') !== -1
+  && realBuildCalendarHtml(dsnap, { embed: true, fit: '<b>' }).indexOf('\\"fit\\":0') !== -1);
+ok('...only an embed floats its panel; everything else opens it under the tile',
+  fitHtml.indexOf('var FIT = EMBED.embed && EMBED.fit > 0 ? EMBED.fit : 0;') !== -1
+  && fitHtml.indexOf('if (!FIT) {\n      card.parentNode.insertBefore(panel, card.nextSibling);') !== -1);
+ok('...the floating panel stays above the fade and scrolls inside itself',
+  fitHtml.indexOf('var bottom = FIT - FIT_FADE_PX;') !== -1
+  && fitHtml.indexOf("panel.style.maxHeight = Math.max(200, bottom - 16) + 'px';") !== -1
+  && /\.detail\.is-floating \{[^}]*overflow-y: auto/.test(fitHtml));
+ok('...a tap on the shade behind it closes it, and a redraw puts it back',
+  fitHtml.indexOf("shade.addEventListener('click', function () { closeDetails(true); });") !== -1
+  && fitHtml.indexOf('removeFloating();') !== -1);
 
 console.log(fail ? `\n${fail} failed` : '\nAll public calendar checks passed');
 process.exit(fail ? 1 : 0);
