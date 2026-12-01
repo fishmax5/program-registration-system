@@ -560,7 +560,7 @@ const PUBLIC_CALENDAR_EMBED_MESSAGE = 'programCalendarHeight.v1';
  * top window (target="_top"), because the frame this page lives in is not the
  * address bar anybody is looking at.
  */
-const PUBLIC_CALENDAR_SEARCH_HOME_URL = 'https://newhorizonsseniorcenter.org/programming';
+const PUBLIC_CALENDAR_SEARCH_HOME_URL = 'https://lynx-heron-7t43.squarespace.com/programming';
 
 /** The longest search term read off a URL; anything past it is cut. */
 const PUBLIC_CALENDAR_SEARCH_MAX_CHARS = 100;
@@ -597,25 +597,29 @@ function publicCalendarViewOptions(params) {
     // (publicCalendarSpanRequested_, in 91) and a spelling that works in a
     // newsletter works in an iframe without anybody having to know it should.
     span: publicCalendarSpanRequested_(p),
-    // ?tap=page — THE HOME PAGE'S EMBED. Its frame is a fixed height, so a
-    // details panel opening inside it is cut off; there a tap takes the
-    // visitor to the programs page instead (publicCalendarTapRequested_).
-    tap: publicCalendarTapRequested_(p)
+    // ?fit=750 — THE HOME PAGE'S EMBED, cut off by the website at that many
+    // pixels. A details panel there floats inside the visible part instead of
+    // opening below its tile, where it would be cut off (87, placeDetail).
+    fit: publicCalendarFitRequested_(p)
   };
 }
 
+/** The smallest and largest ?fit= a page believes; anything else is "not cut off". */
+const PUBLIC_CALENDAR_FIT_MIN_PX = 300;
+const PUBLIC_CALENDAR_FIT_MAX_PX = 3000;
+
 /**
- * WHAT A TAP ON A TILE DOES: '' (open its details in place — the programs
- * page) or 'page' (go to the programs page with that program open — the home
- * page's short, fixed-height embed). One word, read one way; anything else is
- * the default, because an embed that cannot open its tiles is worse than one
- * that opens them in a frame too short.
+ * HOW TALL THE WEBSITE LETS THE FRAME BE, when it cuts it off: ?fit=750 (or
+ * 750px). 0 means the frame grows to fit the page, which is every embed
+ * except one inside a fixed-height box.
  */
-function publicCalendarTapRequested_(params) {
+function publicCalendarFitRequested_(params) {
   const p = params || {};
-  if (!Object.prototype.hasOwnProperty.call(p, 'tap')) return '';
-  const value = String(p.tap === undefined || p.tap === null ? '' : p.tap).trim().toLowerCase();
-  return value === 'page' ? 'page' : '';
+  if (!Object.prototype.hasOwnProperty.call(p, 'fit')) return 0;
+  const raw = String(p.fit === undefined || p.fit === null ? '' : p.fit).trim().toLowerCase().replace(/px$/, '');
+  if (!/^[0-9]{1,5}$/.test(raw)) return 0;
+  const n = Number(raw);
+  return n >= PUBLIC_CALENDAR_FIT_MIN_PX && n <= PUBLIC_CALENDAR_FIT_MAX_PX ? n : 0;
 }
 
 /** The ?q= search term of a request: a string, trimmed, one space between words, capped. */

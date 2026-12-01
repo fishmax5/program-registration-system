@@ -91,14 +91,14 @@ const searches = [
   '?q=tai+chi', '?q=%20%20tai%20%20%20chi%20', '?q=' + 'x'.repeat(150), '?q=', '?q=a%20b' + '%20'.repeat(200) + 'c',
   '?q=%3C%2Fscript%3E', '?embed=1&building=Narberth&span=week&q=yoga',
   '?mode=public&embed=1&span=monthly',
-  '?tap=page', '?tap=PAGE', '?tap=%20page%20', '?tap=', '?tap', '?tap=no', '?tap=constructor',
-  '?embed=1&tap=page&q=yoga'
+  '?fit=750', '?fit=750px', '?fit=%20750PX%20', '?fit=', '?fit', '?fit=tall', '?fit=50', '?fit=99999',
+  '?fit=7.5e2', '?fit=constructor', '?embed=1&fit=750&q=yoga'
 ];
 let parityOk = true;
 searches.forEach(search => {
   const c = clientParams(search).params;
   const s = serverParams(search);
-  const same = c.embed === s.embed && c.location === s.location && c.span === s.span && c.query === s.query && c.tap === s.tap;
+  const same = c.embed === s.embed && c.location === s.location && c.span === s.span && c.query === s.query && c.fit === s.fit;
   if (!same) { parityOk = false; console.log('     differs for ' + search + ': ' + JSON.stringify(c) + ' vs ' + JSON.stringify(s)); }
 });
 ok(`the browser reads ${searches.length} query strings exactly as the server does`, parityOk);

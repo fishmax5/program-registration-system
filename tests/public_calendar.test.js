@@ -517,7 +517,8 @@ ok('...closes with Escape and a Close button, handing focus back to the tile',
   html.indexOf("event.key === 'Escape'") !== -1 && html.indexOf("'dclose', 'Close'") !== -1
   && html.indexOf('if (returnFocus) card.focus();') !== -1);
 ok('...stays open across a redraw',
-  html.indexOf('if (openKey === group.key) { list.appendChild(detailPanel(group));') !== -1);
+  html.indexOf('else list.appendChild(detailPanel(group));') !== -1
+  && html.indexOf('if (floatAgain) placeDetail(floatAgain.group, floatAgain.card);') !== -1);
 ok('...and is styled large for reading',
   /\.detail \.ddesc \{[^}]*font-size: 17px/.test(html));
 
@@ -596,29 +597,28 @@ ok('an unreadable tab costs a line of the panel, never the schedule',
   && survived.details[tcKey] && survived.details[tcKey].description && !survived.details[tcKey].room);
 
 // ---------------------------------------------------------------------------
-// 11. The home page's embed (?tap=page): a tap goes to the programs page with
-//     that program open, because its fixed-height frame cuts a panel off.
+// 11. A frame the website cuts off (?fit=750, the home page): the panel
+//     floats inside the part that shows instead of opening below its tile.
 // ---------------------------------------------------------------------------
-const tapOpts = q => sandbox.publicCalendarViewOptions(q).tap;
-ok('?tap=page asks for it, in any case; anything else is the default',
-  tapOpts({ tap: 'page' }) === 'page' && tapOpts({ tap: ' PAGE ' }) === 'page'
-  && tapOpts({}) === '' && tapOpts({ tap: '' }) === '' && tapOpts({ tap: 'no' }) === ''
-  && tapOpts({ tap: 'constructor' }) === '');
-const homeHtml = realBuildCalendarHtml(dsnap, { embed: true, tap: 'page', span: 'all' });
-ok('the page is told, through EMBED, and only "page" gets through',
-  homeHtml.indexOf('\\"tap\\":\\"page\\"') !== -1
-  && realBuildCalendarHtml(dsnap, { embed: true, tap: '<b>' }).indexOf('\\"tap\\":\\"\\"') !== -1);
-ok('...where a tile is a link to the programs page, searched for its title, in the top window',
-  homeHtml.indexOf("if (EMBED.tap === 'page' && programPageUrl(group))") !== -1
-  && homeHtml.indexOf("card.setAttribute('role', 'link')") !== -1
-  && homeHtml.indexOf("'q=' + encodeURIComponent(group.title)") !== -1
-  && homeHtml.indexOf("link.target = '_top';") !== -1);
-ok('the programs page opens the one program a website search names exactly, once',
-  homeHtml.indexOf('openHostSearchMatch(groups);') !== -1
-  && homeHtml.indexOf('if (hits.length === 1) openKey = hits[0].key;') !== -1
-  && homeHtml.indexOf("if (EMBED.tap === 'page' || !EMBED.query || view.q.trim() !== EMBED.query) return;") !== -1);
-ok('the programs page is the site\'s own address',
-  vm.runInContext('PUBLIC_CALENDAR_SEARCH_HOME_URL', sandbox) === 'https://newhorizonsseniorcenter.org/programming');
+const fitOpts = q => sandbox.publicCalendarViewOptions(q).fit;
+ok('?fit= is a height in pixels, inside sane bounds; anything else is 0',
+  fitOpts({ fit: '750' }) === 750 && fitOpts({ fit: ' 750PX ' }) === 750
+  && fitOpts({}) === 0 && fitOpts({ fit: '' }) === 0 && fitOpts({ fit: 'tall' }) === 0
+  && fitOpts({ fit: '50' }) === 0 && fitOpts({ fit: '99999' }) === 0 && fitOpts({ fit: '7.5e2' }) === 0);
+const fitHtml = realBuildCalendarHtml(dsnap, { embed: true, fit: 750, span: 'all' });
+ok('the page is told the height, through EMBED, and a bad one becomes 0',
+  fitHtml.indexOf('\\"fit\\":750') !== -1
+  && realBuildCalendarHtml(dsnap, { embed: true, fit: '<b>' }).indexOf('\\"fit\\":0') !== -1);
+ok('...only an embed floats its panel; everything else opens it under the tile',
+  fitHtml.indexOf('var FIT = EMBED.embed && EMBED.fit > 0 ? EMBED.fit : 0;') !== -1
+  && fitHtml.indexOf('if (!FIT) {\n      card.parentNode.insertBefore(panel, card.nextSibling);') !== -1);
+ok('...the floating panel stays above the fade and scrolls inside itself',
+  fitHtml.indexOf('var bottom = FIT - FIT_FADE_PX;') !== -1
+  && fitHtml.indexOf("panel.style.maxHeight = Math.max(200, bottom - 16) + 'px';") !== -1
+  && /\.detail\.is-floating \{[^}]*overflow-y: auto/.test(fitHtml));
+ok('...a tap on the shade behind it closes it, and a redraw puts it back',
+  fitHtml.indexOf("shade.addEventListener('click', function () { closeDetails(true); });") !== -1
+  && fitHtml.indexOf('removeFloating();') !== -1);
 
 console.log(fail ? `\n${fail} failed` : '\nAll public calendar checks passed');
 process.exit(fail ? 1 : 0);

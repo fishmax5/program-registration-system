@@ -120,7 +120,7 @@ function buildPublicCalendarHtml(snapshot, options) {
     location: pinnedLocation,
     message: PUBLIC_CALENDAR_EMBED_MESSAGE,
     query: String(opts.query || ''),
-    tap: opts.tap === 'page' ? 'page' : '',
+    fit: publicCalendarFitRequested_({ fit: opts.fit }),
     clearUrl: PUBLIC_CALENDAR_SEARCH_HOME_URL
   })).replace(/</g, '\\u003c');
 
@@ -465,35 +465,18 @@ ${embed ? '' : `  <header>
     // the panel's first button. The date chips still go straight to their
     // own forms, for the person who already knows. Every tile is a button
     // now, including one with no form behind it: its panel is the answer.
-    //
-    // EXCEPT ON THE HOME PAGE (?tap=page, Nov 2026). That embed is a short,
-    // fixed-height frame, and a panel opening inside it was cut off. There
-    // the tile is a link instead: it takes the visitor to the programs page
-    // with this program's panel already open (programPageUrl / the host
-    // search that opens its one exact match, in draw()).
+    card.setAttribute('role', 'button');
     card.tabIndex = 0;
-    if (EMBED.tap === 'page' && programPageUrl(group)) {
-      card.setAttribute('role', 'link');
-      card.addEventListener('click', function () { goToProgramPage(group); });
-      card.addEventListener('keydown', function (event) {
-        if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
-          event.preventDefault();
-          goToProgramPage(group);
-        }
-      });
-    } else {
-      card.setAttribute('role', 'button');
-      card.setAttribute('aria-expanded', openKey === group.key ? 'true' : 'false');
-      card.setAttribute('aria-controls', detailId(group.key));
-      if (openKey === group.key) card.className += ' is-open';
-      card.addEventListener('click', function () { toggleDetails(group, card); });
-      card.addEventListener('keydown', function (event) {
-        if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
-          event.preventDefault();
-          toggleDetails(group, card);
-        }
-      });
-    }
+    card.setAttribute('aria-expanded', openKey === group.key ? 'true' : 'false');
+    card.setAttribute('aria-controls', detailId(group.key));
+    if (openKey === group.key) card.className += ' is-open';
+    card.addEventListener('click', function () { toggleDetails(group, card); });
+    card.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+        event.preventDefault();
+        toggleDetails(group, card);
+      }
+    });
 
     var head = el('div', 'head');
     head.appendChild(el('div', 'name', group.title));
@@ -586,10 +569,60 @@ ${embed ? '' : `  <header>
     return all.length ? all : group.sessions;
   }
 
+  // --------------------------------------------------------------------
+  // A FRAME THE WEBSITE CUTS OFF (?fit=750 — the home page). There the
+  // frame is as tall as the page but the website shows only its top 750px,
+  // with a fade over the last 80, so a panel opened below a tile was drawn
+  // where nobody could see it. In that one case the panel FLOATS: over the
+  // tiles, beside the one tapped, kept inside the visible part, and
+  // scrolling inside itself when it is longer than that. A shade behind it
+  // closes it on a tap. Every other embed opens it in place, as before.
+  // --------------------------------------------------------------------
+  var FIT = EMBED.embed && EMBED.fit > 0 ? EMBED.fit : 0;
+  var FIT_FADE_PX = 80;
+
+  function removeFloating() {
+    ['.detail.is-floating', '.detail-shade'].forEach(function (sel) {
+      var node = document.querySelector(sel);
+      if (node) node.parentNode.removeChild(node);
+    });
+    var wrap = document.querySelector('.wrap');
+    if (wrap) wrap.style.minHeight = '';
+  }
+
+  function placeDetail(group, card) {
+    var panel = detailPanel(group);
+    if (!FIT) {
+      card.parentNode.insertBefore(panel, card.nextSibling);
+      return panel;
+    }
+    removeFloating();
+    var wrap = document.querySelector('.wrap');
+    // A short schedule still gets the whole visible box to float in.
+    if (wrap) wrap.style.minHeight = FIT + 'px';
+    var bottom = FIT - FIT_FADE_PX;
+    panel.className += ' is-floating';
+    panel.style.maxHeight = Math.max(200, bottom - 16) + 'px';
+    var shade = el('div', 'detail-shade');
+    shade.style.height = Math.max(FIT, document.documentElement.scrollHeight) + 'px';
+    shade.addEventListener('click', function () { closeDetails(true); });
+    document.body.appendChild(shade);
+    document.body.appendChild(panel);
+    var x = window.pageXOffset || 0, y = window.pageYOffset || 0;
+    var area = document.getElementById('list').getBoundingClientRect();
+    var tile = card.getBoundingClientRect();
+    var top = Math.min(tile.top + y, bottom - panel.offsetHeight - 8);
+    panel.style.top = Math.max(8, top) + 'px';
+    panel.style.left = (area.left + x) + 'px';
+    panel.style.width = area.width + 'px';
+    return panel;
+  }
+
   function closeDetails(returnFocus) {
-    var panel = document.querySelector('#list > .detail');
+    var panel = document.querySelector('.detail');
     var card = openKey ? document.querySelector('[aria-controls="' + detailId(openKey) + '"]') : null;
     if (panel) panel.parentNode.removeChild(panel);
+    removeFloating();
     if (card) {
       card.setAttribute('aria-expanded', 'false');
       card.classList.remove('is-open');
@@ -598,50 +631,13 @@ ${embed ? '' : `  <header>
     openKey = '';
   }
 
-  // THE HOME PAGE'S TAP (?tap=page): the programs page, searched for this
-  // program's title. That page already takes a search from the website
-  // (?q=), and when the search is one program's exact title it opens that
-  // program's panel by itself (draw()), so no new hand-off is needed between
-  // the two pages. Opened in the TOP window, like Clear search, because the
-  // frame is not the page anybody is looking at.
-  function programPageUrl(group) {
-    var base = String(EMBED.clearUrl || '');
-    if (!base || !group || !group.title) return '';
-    return base + (base.indexOf('?') === -1 ? '?' : '&') + 'q=' + encodeURIComponent(group.title);
-  }
-
-  function goToProgramPage(group) {
-    var link = document.createElement('a');
-    link.href = programPageUrl(group);
-    link.target = '_top';
-    link.rel = 'noopener';
-    document.body.appendChild(link);
-    link.click();
-    link.parentNode.removeChild(link);
-  }
-
-  // A SEARCH FROM THE WEBSITE THAT NAMES ONE PROGRAM EXACTLY opens that
-  // program's panel — once, on the first draw with data, and never on the
-  // home page's own embed. Two tiles with that title (the same program at
-  // both buildings) open neither: the visitor picks the building.
-  var hostSearchOpened = false;
-  function openHostSearchMatch(groups) {
-    if (hostSearchOpened) return;
-    hostSearchOpened = true;
-    if (EMBED.tap === 'page' || !EMBED.query || view.q.trim() !== EMBED.query) return;
-    var wanted = foldSearchText(EMBED.query);
-    var hits = groups.filter(function (g) { return foldSearchText(g.title) === wanted; });
-    if (hits.length === 1) openKey = hits[0].key;
-  }
-
   function toggleDetails(group, card) {
     if (openKey === group.key) { closeDetails(true); return; }
     closeDetails(false);
     openKey = group.key;
     card.setAttribute('aria-expanded', 'true');
     card.classList.add('is-open');
-    var panel = detailPanel(group);
-    card.parentNode.insertBefore(panel, card.nextSibling);
+    var panel = placeDetail(group, card);
     try { panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (err) { /* old browser */ }
     panel.focus({ preventScroll: true });
   }
@@ -796,6 +792,7 @@ ${embed ? '' : `  <header>
     groups.forEach(function (g) { rows = rows.concat(g.sessions); });
 
     list.textContent = '';
+    removeFloating();
     if (!DATA || DATA.ok === false) {
       var warn = el('div', 'notice full', DATA && DATA.message
         ? DATA.message
@@ -809,15 +806,21 @@ ${embed ? '' : `  <header>
       none.appendChild(el('div', '', 'Nothing is scheduled in this date range. Try a longer one.'));
       list.appendChild(none);
     } else {
-      openHostSearchMatch(groups);
       var stillThere = false;
+      var floatAgain = null;
       groups.forEach(function (group) {
-        list.appendChild(cardFor(group));
+        var card = cardFor(group);
+        list.appendChild(card);
         // The open panel is drawn again under its tile, so a filter tap or
         // a background refresh never closes it under somebody reading it.
-        if (openKey === group.key) { list.appendChild(detailPanel(group)); stillThere = true; }
+        if (openKey === group.key) {
+          stillThere = true;
+          if (FIT) floatAgain = { group: group, card: card };
+          else list.appendChild(detailPanel(group));
+        }
       });
       if (!stillThere) openKey = '';
+      if (floatAgain) placeDetail(floatAgain.group, floatAgain.card);
     }
 
     document.getElementById('count').textContent = groups.length
@@ -986,6 +989,9 @@ function publicDetailPanelStyles() {
   .detail { background: var(--card); border: 1px solid var(--brand); border-radius: var(--radius);
             padding: 18px 20px 16px 20px; box-shadow: var(--shadow); color: var(--ink); }
   .detail:focus { outline: none; }
+  .detail.is-floating { position: absolute; z-index: 20; margin: 0; box-sizing: border-box;
+    overflow-y: auto; -webkit-overflow-scrolling: touch; box-shadow: 0 14px 44px rgba(0,0,0,.28); }
+  .detail-shade { position: absolute; left: 0; top: 0; right: 0; z-index: 19; background: rgba(0,0,0,.18); }
   .detail:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
   .detail.loc-green { border-left: 7px solid var(--loc-green); }
   .detail.loc-yellow { border-left: 7px solid var(--loc-yellow); }
