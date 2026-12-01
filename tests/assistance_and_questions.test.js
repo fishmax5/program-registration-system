@@ -192,6 +192,27 @@ check('a Location narrows it',
     sandbox.buildProgramQuestionSpecs([qrow({ Question: 'Zip Code', Location: 'Ashbridge' })]),
     { titles: ['Chair Yoga'], locations: ['Narberth'] }).length, 0);
 
+// A keyword inside a form's title counts as naming the program: the T'ai Chi
+// rows name the fall titles and carry the class name as a keyword, and the
+// winter forms say "(Winter)" (December 2026).
+const taiChi = sandbox.buildProgramQuestionSpecs([
+  qrow({ Program: 'Friday T\'ai Chi', Match_Keywords: 'Friday T\'ai Chi', Question: 'Conditions', Type: 'Short answer' }),
+  qrow({ Program: 'T\'ai Chi 1 - Open to All', Match_Keywords: 'Monday T\'ai Chi', Question: 'Primary Reason', Type: 'Short answer' }),
+  qrow({ Program: 'Book Club', Match_Keywords: 'zoom', Question: 'In person or Zoom?', Type: 'Short answer' })
+]);
+const askedOn = ctx => sandbox.questionsForFormContext(taiChi, ctx).map(s => s.title);
+check('a keyword found in the title reaches the winter form the Program column does not name',
+  askedOn({ titles: ['Friday T\'ai Chi (Winter)'], locations: ['Ashbridge'] }), ['Conditions']);
+check('...whatever the Program column says, as long as the keyword is in the title',
+  askedOn({ titles: ['Monday T\'ai Chi (Winter) [Open to All]'], locations: ['Ashbridge'] }), ['Primary Reason']);
+check('...ignoring apostrophes and case the way titles are compared',
+  askedOn({ titles: ['MONDAY TAI CHI (Spring)'], locations: ['Ashbridge'] }), ['Primary Reason']);
+check('a keyword that only matches a tag does not widen the Program column',
+  askedOn({ titles: ['Chair Yoga'], locations: ['Narberth'], typeTags: ['[Zoom]'] }), []);
+check('...and still narrows the program it names',
+  [askedOn({ titles: ['Book Club'], locations: ['Narberth'], typeTags: ['[Zoom]'] }),
+    askedOn({ titles: ['Book Club'], locations: ['Narberth'], typeTags: [] })], [['In person or Zoom?'], []]);
+
 check('an unchanged question set hashes the same',
   sandbox.computeCustomQuestionFingerprint(specs) === sandbox.computeCustomQuestionFingerprint(specs), true);
 check('a changed question set hashes differently',
