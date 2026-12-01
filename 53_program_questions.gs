@@ -496,9 +496,22 @@ function questionsForFormContext(specs, context) {
   // "*" and blank both wear down to the empty key, so one test covers both
   // spellings on both columns, exactly as the text version did.
   const isEvery = key => !key;
+  // A KEYWORD FOUND IN A PROGRAM TITLE NAMES THAT PROGRAM (Dec 2026). The
+  // T'ai Chi rows say Program "Friday T'ai Chi" and keyword "Friday T'ai Chi",
+  // and the winter class is "Friday T'ai Chi (Winter)": an exact Program match
+  // turned every one of them away, though the keyword was written to catch
+  // exactly that. So a keyword inside one of the form's titles (compared the
+  // way titles are, ignoring case, spaces and apostrophes) satisfies the
+  // Program column. A keyword that only hits a TAG or a building does not:
+  // "Book Club" + "zoom" still means the Zoom Book Club, not every Zoom form.
+  const titleKeys = (context.titles || []).map(programTitleMatchKey).filter(Boolean);
+  const keywordInATitle = keywords => keywords.some(k => {
+    const key = programTitleMatchKey(k);
+    return !!key && titleKeys.some(t => t.indexOf(key) !== -1);
+  });
   return (specs || []).filter(spec => {
     const p = programTitleMatchKey(spec.program);
-    if (!isEvery(p) && !titles.has(p)) return false;
+    if (!isEvery(p) && !titles.has(p) && !keywordInATitle(spec.keywords || [])) return false;
     const l = programTitleMatchKey(spec.location);
     if (!isEvery(l) && !locations.has(l)) return false;
     // ANY keyword matching is enough, and all three columns narrow TOGETHER.
@@ -506,7 +519,8 @@ function questionsForFormContext(specs, context) {
     // wills clinic at Narberth, not for either — which is the reading that
     // lets one row do what previously took a row per program title.
     const keywords = spec.keywords || [];
-    if (keywords.length > 0 && !keywords.some(k => haystack.indexOf(k) !== -1)) return false;
+    if (keywords.length > 0 && !keywords.some(k => haystack.indexOf(k) !== -1) &&
+        !keywordInATitle(keywords)) return false;
     return true;
   });
 }
@@ -602,6 +616,10 @@ function findUnmatchedProgramQuestionRows(rows, liveTitles) {
     const key = programTitleMatchKey(program);
     if (!key) return;
     if (liveKeys[key]) return;
+    // A keyword inside a live title reaches that form (questionsForFormContext),
+    // so the row is not aimed at nothing.
+    const wordKeys = parseQuestionKeywords(row[map['Match_Keywords']]).map(programTitleMatchKey).filter(Boolean);
+    if (wordKeys.some(w => Object.keys(liveKeys).some(t => t.indexOf(w) !== -1))) return;
     unmatched.push({
       // The tab's own row number, because "row 14" is how somebody finds it.
       sheetRow: MEMORY_TAB_DATA_ROW + i,
