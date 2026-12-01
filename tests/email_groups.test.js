@@ -271,6 +271,63 @@ g.answer({ name: 'Jane Doe', groups: ['interest-art@nhsc.org'] });
 assert.strictEqual(g.requests().length, 3, 'idempotent per address per list');
 info = g.doorInfo([{ name: 'Jane Doe', key: 'jane doe' }, { name: 'Sam Smith', key: 'sam smith' }]);
 eq(info.ask, {}, 'asked once: neither is asked again');
+eq(info.done, { 'jane doe': true, 'sam smith': true }, 'and the page is told both were asked');
+
+// --- the address the door already has, from a registration -------------------
+// Most of the roll has no Email; most registrations do. The door shows (masked)
+// and uses the newest registration's address for anybody the roll has none
+// for, so nobody who registered is asked to type it again at the tablet.
+{
+  const RH = g.HEADERS.All_Registrants;
+  const RM = {}; RH.forEach((h, i) => { RM[h] = i; });
+  const regRow = (date, name, email, type) => {
+    const r = RH.map(() => '');
+    r[RM.Event_Date] = new Date(date + 'T12:00:00'); r[RM.Location] = 'Ashbridge'; r[RM.Event] = 'Chair Yoga';
+    r[RM.Name] = name; r[RM.Email] = email; r[RM.Person_Type] = type || ''; r[RM.Event_ID] = 'ev-' + date;
+    return r;
+  };
+  const pure = sandbox.registrantEmailIndexFromRows_([
+    regRow('2026-10-01', 'Jess Moss', 'old.jess@gmail.com'),
+    regRow('2026-11-20', 'Jess Moss', 'Jess.Moss@Gmail.com'),
+    regRow('2026-11-25', 'Jess  Moss', ''),
+    regRow('2026-11-26', 'Jess Moss', 'not an address'),
+    regRow('2026-11-21', 'Guesty Guest', 'host@gmail.com', 'Guest')
+  ], RM);
+  eq(pure, { 'jess moss': 'jess.moss@gmail.com' },
+    'the newest plausible address per name, lowercased; a blank or junk cell never replaces it; a guest row is skipped');
+
+  rollRow('Ross Sims', 'ross.roll@gmail.com');
+  rollRow('Tess Cass', '');
+  const reg = sheets.All_Registrants = makeSheet('All_Registrants');
+  reg.grid.push(RH.slice());
+  reg.grid.push(regRow('2026-11-20', 'Ross Sims', 'ross.form@gmail.com'));
+  reg.grid.push(regRow('2026-11-20', 'Tess Cass', 'tess.cass@gmail.com'));
+  reg.grid.push(regRow('2026-11-20', 'Sus Newby', 'sus.newby@gmail.com'));
+  const people = [
+    { name: 'Ross Sims', key: 'ross sims' }, { name: 'Tess Cass', key: 'tess cass' },
+    { name: 'Sus Newby', key: 'sus newby' }, { name: 'Jane Doe', key: 'jane doe' }
+  ];
+  info = g.doorInfo(people);
+  eq(info.ask, {
+    'ross sims': g.mask('ross.roll@gmail.com'),
+    'tess cass': g.mask('tess.cass@gmail.com'),
+    'sus newby': g.mask('sus.newby@gmail.com')
+  }, 'the roll first; a registration fills a roll with no address, and a registrant not on the roll at all');
+  eq(info.done, { 'jane doe': true }, 'already asked stays asked');
+  assert.ok(!/tess\.cass|sus\.newby|ross\.roll/.test(JSON.stringify(info)), 'still never the address itself');
+
+  // The answer is written with the address the pop-up showed, masked.
+  g.answer({ name: 'Tess Cass', groups: ['interest-art@nhsc.org'] });
+  g.answer({ name: 'Ross Sims', groups: ['interest-art@nhsc.org'] });
+  g.answer({ name: 'Sus Newby', groups: ['interest-movies@nhsc.org'] });
+  const byName = {};
+  g.requests().forEach(r => { if (r.Group) byName[r.Name] = r.Email; });
+  eq([byName['Tess Cass'], byName['Ross Sims'], byName['Sus Newby']],
+    ['tess.cass@gmail.com', 'ross.roll@gmail.com', 'sus.newby@gmail.com'],
+    'the registration address lands on the request; the roll still wins where it has one');
+  eq(g.doorInfo(people).ask, {}, 'and all three are asked once');
+  delete sheets.All_Registrants;
+}
 
 // Behind a sync the door's answer is queued, and the retry writes it.
 sandbox.__held = true;
