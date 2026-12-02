@@ -473,7 +473,8 @@ function ashbridgeDirectionsLines_(items) {
     '',
     'Getting to Ashbridge House: the park driveway is on Airdale Road, between two stone pillars, not on Montgomery Avenue.',
     '  • Uber or GPS: search for "New Horizons at Ashbridge House, Bryn Mawr". It takes you to the front door.',
-    '  • Lyft: set your drop-off to "Montgomery Ave & Airdale Rd, Bryn Mawr" and ask your driver to turn onto ' +
+    '  • Lyft: set your drop-off to "Montgomery Ave & Airdale Rd, Bryn Mawr", move the pin to the Ashbridge circle, ' +
+        'and ask your driver to turn onto ' +
       'Airdale Road and drop you at the circle in front of the house.',
     `  • Lost on the way? Call us at ${CENTER_PHONE}.`
   ];
