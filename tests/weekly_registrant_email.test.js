@@ -149,6 +149,10 @@ const couple = sandbox.SENT.filter(m => m.to === 'c@example.org')[0];
 assert.ok(couple.body.startsWith('Hello Lee and Sam,'), 'a shared address greets both');
 assert.strictEqual(couple.body.split('Chair Yoga').length - 1, 1, '...and lists the session once');
 assert.ok(sandbox.SPOOLED.some(line => /2 weekly email\(s\) sent/.test(line)), 'one digest line for the batch, not one per person');
+assert.ok(body.indexOf('Getting to Ashbridge House: the park driveway is on Airdale Road') !== -1, 'Ashbridge on the list: the directions follow it');
+assert.ok(body.indexOf('New Horizons at Ashbridge House, Bryn Mawr') !== -1 && body.indexOf('Montgomery Ave & Airdale Rd, Bryn Mawr') !== -1, '...for Uber and for Lyft');
+assert.ok(body.indexOf('Getting to Ashbridge House') > body.indexOf('You are on the waitlist for:'), '...after the waitlist, before the sign-off');
+assert.strictEqual(couple.body.indexOf('Getting to Ashbridge House'), -1, 'nothing at Ashbridge: no directions');
 
 // The next sync: nothing new, nothing sent.
 result = run(new Date(2026, 10, 20, 11, 5));
@@ -162,6 +166,7 @@ assert.strictEqual(sandbox.SENT.length, 2, 'one note to Pat, and a first email t
 const added = sandbox.SENT.filter(m => m.to === A)[0];
 assert.strictEqual(added.subject, 'Added to your week: Mah Jongg on Thu, Nov 26');
 assert.ok(added.body.indexOf('Mah Jongg') !== -1 && added.body.indexOf('Chair Yoga') === -1, 'names only what is new');
+assert.ok(added.body.indexOf('Getting to Ashbridge House') !== -1, 'a new Ashbridge sign-up brings the directions too');
 const fresh = sandbox.SENT.filter(m => m.to === 'new@example.org')[0];
 assert.ok(/^Your New Horizons programs/.test(fresh.subject), 'somebody new to the week gets the full email');
 
