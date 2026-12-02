@@ -1,7 +1,7 @@
 // ============================================================================
 // APPOINTMENT DATES REACH THE PUBLIC CALENDAR AS FAR AS THEIR FORM DOES
 //
-// An appointment ([Personalized Assistance]) form offers three months of dates
+// An appointment ([Personalized Assistance]) form offers four months of dates
 // (assistanceFormWindow, 94). The public page stopped at the ordinary edge
 // (publicCalendarHorizonKey_, 86), so the third month had a working form and
 // could not be found on the page, not even by search. Pins:
@@ -57,9 +57,9 @@ function row(fields) {
   const dec1 = new Date(2026, 11, 1, 14, 0);
   // The ordinary edge on Dec 1 is Jan 31 (60 days, rounded to month end).
   const ordinary = '2027-01-31';
-  assert.strictEqual(sandbox.publicAppointmentHorizonKey_(dec1, ordinary), '2027-02-28',
-    'on Dec 1 an appointment row reaches the end of February, like its form');
-  assert.strictEqual(sandbox.publicAppointmentHorizonKey_(dec1, '2027-03-31'), '2027-03-31',
+  assert.strictEqual(sandbox.publicAppointmentHorizonKey_(dec1, ordinary), '2027-03-31',
+    'on Dec 1 an appointment row reaches the end of March, like its form');
+  assert.strictEqual(sandbox.publicAppointmentHorizonKey_(dec1, '2027-04-30'), '2027-04-30',
     'never earlier than the ordinary edge');
 }
 

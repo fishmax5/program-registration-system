@@ -3,7 +3,7 @@
 // ============================================================================
 //
 // THE FAILURE THIS EXISTS FOR. `syncCalendars()` reads every program calendar
-// over a window that now reaches three months out (94), groups what it finds,
+// over a window that now reaches three months past this one (94), groups what it finds,
 // and then walks the groups that have work to do — and a group is not a cheap
 // thing: a Drive copy for a new form, a dozen-plus Forms calls to shape it,
 // and a description write per calendar event. On a centre with a hundred

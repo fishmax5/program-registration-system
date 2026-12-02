@@ -260,17 +260,17 @@ appointment-based.
 | Guest questions | yes | **yes** — "individual or couple" is a real answer for a will |
 | How many forms | one per **calendar month** | **one, for as long as the program runs** — see below |
 
-**One form, three months at a time.** Every other program takes a new form each
+**One form, three months ahead.** Every other program takes a new form each
 calendar month. An appointment program does not: all of its dates share **one
 form and one link**, and that form carries a rolling window of **this month and
-the two after it**. As a month goes past, its dates come off the form on the
-next sync and a new third month appears — nobody presses anything, and the link
+the three after it**, so the next three months are always bookable. As a month
+goes past, its dates come off the form on the next sync and a new month appears — nobody presses anything, and the link
 never changes. So the link printed on a flyer in September still opens the right
 form in March, and a member looking for "the next free time with Heather" sees
-the next three months of them on one page instead of having to be handed a
+the next three months and more of them on one page instead of having to be handed a
 different form for each month.
 
-Three months is the ceiling, not a promise: dates further out are on the
+Three months ahead is the ceiling, not a promise: dates further out are on the
 calendar and on the dashboard as usual, they are simply not bookable yet. A
 program tagged `[Grouped]` as well is left as a series — one form for its whole
 run, with no window — because a series has an end and this does not.

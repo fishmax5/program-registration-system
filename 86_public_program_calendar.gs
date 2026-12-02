@@ -160,8 +160,8 @@ function publicCalendarHorizonKey_(now) {
  * window (assistanceFormWindow, 94), and never short of the ordinary edge.
  *
  * Dec 2026: an appointment form (Medicare Counseling, Computer Tech Support,
- * Low-Cost Wills) offers three months of dates, but the page stopped at the
- * ordinary edge, so the third month's dates had a working form and could not
+ * Low-Cost Wills) offers this month and the three after it, but the page
+ * stopped at the ordinary edge, so the furthest month's dates had a working form and could not
  * be found on the page, not even by search. An appointment program is one
  * card carrying its dates as chips, so the extra month adds chips to a card
  * that is already there, not a page of new cards. Ordinary programs keep the
