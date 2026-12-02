@@ -206,15 +206,16 @@ function findGroup(groups, title) {
       fakeEvent('Low-Cost Wills', '[Personalized Assistance]', monthsOut(-1, 3, 12, 30)),
       fakeEvent('Low-Cost Wills', '', thisMonth(3, 12, 30)),
       fakeEvent('Low-Cost Wills', '', monthsOut(2, 3, 12, 30)),
-      fakeEvent('Low-Cost Wills', '', monthsOut(3, 3, 12, 30))
+      fakeEvent('Low-Cost Wills', '', monthsOut(3, 3, 12, 30)),
+      fakeEvent('Low-Cost Wills', '', monthsOut(4, 3, 12, 30))
     ]
   });
   const wills = findGroup(groups, 'Low-Cost Wills')[0];
-  check('the window is three months wide, however many dates there are',
-    wills.sessions.length, 2);
-  check('and it is THIS month through the third one',
+  check('the window is this month and the three after it, however many dates there are',
+    wills.sessions.length, 3);
+  check('and it is THIS month through the third one after it',
     wills.sessions.map(s => s.event.getStartTime().getMonth()),
-    [thisMonth(1).getMonth(), monthsOut(2, 1).getMonth()]);
+    [thisMonth(1).getMonth(), monthsOut(2, 1).getMonth(), monthsOut(3, 1).getMonth()]);
 }
 
 {
@@ -347,7 +348,7 @@ function findGroup(groups, title) {
   const line = sandbox.describeGroup(groups[0]);
   check('the log names the program, not the calendar ID', line.indexOf('@group.calendar') === -1, true);
   check('it names the program', line.indexOf('"Low-Cost Wills"') >= 0, true);
-  // An appointment program has no month — it is one rolling form, three months
+  // An appointment program has no month — it is one rolling form, four months
   // wide (see 94) — so the span it names is that window, built from today the
   // same way the code does rather than pinned to a month that will go past.
   check('it names the place and the span',

@@ -140,9 +140,9 @@ function safeParsePublicPayload_(payload) {
  * whole of next month, and a window that stops on the 19th of it looks like
  * a month with nothing in the back half.
  *
- * The sync's longer assistance window is NOT used: those rows are the
- * by-appointment help that books far ahead, and a page full of them months
- * out is not what a visitor is looking for.
+ * The sync's longer assistance window is NOT used for ordinary programs. It
+ * IS used for appointment ([Personalized Assistance]) rows — see
+ * publicAppointmentHorizonKey_() below.
  */
 function publicCalendarHorizonKey_(now) {
   const deskKey = deskMonthHorizonKey(now || new Date());
@@ -155,6 +155,29 @@ function publicCalendarHorizonKey_(now) {
   return syncedKey > deskKey ? syncedKey : deskKey;
 }
 
+/**
+ * THE FAR EDGE FOR APPOINTMENT ROWS: the end of the appointment form's rolling
+ * window (assistanceFormWindow, 94), and never short of the ordinary edge.
+ *
+ * Dec 2026: an appointment form (Medicare Counseling, Computer Tech Support,
+ * Low-Cost Wills) offers this month and the three after it, but the page
+ * stopped at the ordinary edge, so the furthest month's dates had a working form and could not
+ * be found on the page, not even by search. An appointment program is one
+ * card carrying its dates as chips, so the extra month adds chips to a card
+ * that is already there, not a page of new cards. Ordinary programs keep the
+ * ordinary edge.
+ */
+function publicAppointmentHorizonKey_(now, ordinaryKey) {
+  const base = ordinaryKey || publicCalendarHorizonKey_(now);
+  let assistKey = '';
+  try {
+    assistKey = formatDateKey(assistanceFormWindow(now || new Date()).end);
+  } catch (err) {
+    assistKey = '';
+  }
+  return assistKey > base ? assistKey : base;
+}
+
 function buildPublicProgramCalendar() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss ? ss.getSheetByName(SHEET_NAMES.PROGRAM_DASHBOARD) : null;
@@ -165,6 +188,8 @@ function buildPublicProgramCalendar() {
   // As far ahead as the session tab has been synced, and never short of the
   // end of next month (see publicCalendarHorizonKey_).
   const horizonKey = publicCalendarHorizonKey_(new Date());
+  // Appointment rows reach as far as their form does (see above).
+  const appointmentHorizonKey = publicAppointmentHorizonKey_(new Date(), horizonKey);
 
   const sessions = [];
   const locations = {};
@@ -174,7 +199,7 @@ function buildPublicProgramCalendar() {
   // read and no second read of this tab.
   const detailRows = {};
   rows.forEach(row => {
-    const session = buildPublicSessionRow(row, map, todayKey, horizonKey);
+    const session = buildPublicSessionRow(row, map, todayKey, horizonKey, appointmentHorizonKey);
     if (!session) return;
     sessions.push(session);
     if (session.location) locations[session.location] = true;
@@ -387,16 +412,21 @@ function publicLunchDayServed_(date, location) {
  * shown must not be SENT: the page is one string of HTML on the open internet,
  * and a filter in its JavaScript is not a filter.
  *
- *   - anything outside today → publicCalendarHorizonKey_();
+ *   - anything outside today → publicCalendarHorizonKey_(), or for an
+ *     appointment row → appointmentHorizonKey (publicAppointmentHorizonKey_),
+ *     which defaults to the ordinary edge when not given;
  *   - a row with no title, which is a half-written or half-deleted row;
  *   - a CANCELLED session (Status), which is the one status that means the
  *     thing is not happening.
  */
-function buildPublicSessionRow(row, map, todayKey, horizonKey) {
+function buildPublicSessionRow(row, map, todayKey, horizonKey, appointmentHorizonKey) {
   const date = coerceDate(row[map['Event_Date']]);
   if (!date) return null;
   const dateKey = formatDateKey(date);
-  if (dateKey < todayKey || dateKey > horizonKey) return null;
+  const appointmentRow = isAssistanceColumnValue(row[map['Personalized_Assistance']]);
+  const edgeKey = (appointmentRow && appointmentHorizonKey && appointmentHorizonKey > horizonKey)
+    ? appointmentHorizonKey : horizonKey;
+  if (dateKey < todayKey || dateKey > edgeKey) return null;
 
   const title = String(row[map['Clean_Title']] || '').trim();
   if (!title) return null;
@@ -454,7 +484,7 @@ function buildPublicSessionRow(row, map, todayKey, horizonKey) {
     sortTime: publicSessionSortTime_(date),
     lunch,
     club: isClubColumnValue(row[map['Club']]),
-    appointment: isAssistanceColumnValue(row[map['Personalized_Assistance']]),
+    appointment: appointmentRow,
     // The link is withheld from a session nobody may register for, so a card
     // that says "just come along" cannot also be a card that opens a form.
     url: (noRegistration || !url) ? '' : url,

@@ -78,19 +78,21 @@ const daysOut = offset => new Date(today.getFullYear(), today.getMonth(), today.
   const window = sandbox.assistanceFormWindow();
   check('it opens on the first of this month',
     [window.start.getDate(), window.start.getMonth()], [1, today.getMonth()]);
-  check('it is three months wide', sandbox.ASSISTANCE_FORM_MONTHS, 3);
+  check('it is this month and the three after it', sandbox.ASSISTANCE_FORM_MONTHS, 4);
   // Day 0 of the month after the last one it covers — whatever length that
   // month is, which is the whole reason this is not written in days.
-  check('and it closes at the end of the third month',
+  check('and it closes at the end of the third month after this one',
     [window.end.getMonth(), window.end.getDate()],
-    [new Date(today.getFullYear(), today.getMonth() + 2, 1).getMonth(),
-      new Date(today.getFullYear(), today.getMonth() + 3, 0).getDate()]);
+    [new Date(today.getFullYear(), today.getMonth() + 3, 1).getMonth(),
+      new Date(today.getFullYear(), today.getMonth() + 4, 0).getDate()]);
 
   check('last month is off it', sandbox.isWithinAssistanceFormWindow(monthsOut(-1)), false);
   check('a date earlier THIS month is still on it — the window moves in months, not days',
     sandbox.isWithinAssistanceFormWindow(new Date(today.getFullYear(), today.getMonth(), 1, 9, 0)), true);
   check('the third month is on it', sandbox.isWithinAssistanceFormWindow(monthsOut(2)), true);
-  check('the fourth is not yet', sandbox.isWithinAssistanceFormWindow(monthsOut(3)), false);
+  check('so is the third month AFTER this one, so three future months are always open',
+    sandbox.isWithinAssistanceFormWindow(monthsOut(3)), true);
+  check('the fourth after this one is not yet', sandbox.isWithinAssistanceFormWindow(monthsOut(4)), false);
   check('a blank date is nobody\'s session', sandbox.isWithinAssistanceFormWindow(''), false);
 }
 
@@ -128,7 +130,7 @@ function row(date, opts) {
 
 {
   const rows = [row(monthsOut(-2)), row(monthsOut(-1)), row(monthsOut(0)),
-    row(monthsOut(2)), row(monthsOut(4))];
+    row(monthsOut(2)), row(monthsOut(5))];
   const context = sandbox.buildFormSessionContext('FORM-A', rows, map, new Set());
   check('the form offers the window and nothing else',
     context.sessions.map(s => s.date.getMonth()),

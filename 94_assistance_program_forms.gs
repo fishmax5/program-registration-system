@@ -21,9 +21,11 @@
 // WHY A WINDOW AT ALL, when a [Grouped] series happily carries its whole run:
 // a series ends. An appointment program does not, so an unbounded form would
 // grow a list of every appointment date since it was built — a time question
-// hundreds of choices long, most of them in the past. Three months is the
-// bound. It is also as far ahead as anybody at the desk is willing to promise
-// somebody a chair.
+// hundreds of choices long, most of them in the past. This month and the
+// three after it is the bound (December 2026: it was this month and the two
+// after it, which left Medicare Counseling, one date a month, with only two
+// bookable dates for most of every month; staff want three months ahead open
+// at all times).
 //
 // THE WINDOW IS ENFORCED IN TWO PLACES AND THEY HAVE TO AGREE:
 //
@@ -54,8 +56,15 @@
  */
 const ASSISTANCE_FORM_SPAN = 'ASSIST';
 
-/** How many calendar months an appointment form covers, counting the current one. */
-const ASSISTANCE_FORM_MONTHS = 3;
+/**
+ * How many calendar months an appointment form covers, counting the current one.
+ *
+ * FOUR, so that three FUTURE months are always open: once this month's date of
+ * a monthly program (Medicare Counseling, the third Tuesday) has gone by, the
+ * next three months are still on the form. With three, that program offered
+ * two dates for most of the month and its third month only appeared on the 1st.
+ */
+const ASSISTANCE_FORM_MONTHS = 4;
 
 /**
  * The window one appointment form offers: the first of THIS month through the
