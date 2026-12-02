@@ -459,6 +459,26 @@ function itemLine_(item, withDate) {
   return `  • ${parts.join(', ')}`;
 }
 
+/**
+ * The few lines of directions that follow the list when anything in it is at
+ * Ashbridge House. The park's only driveway is on Airdale Road, not on the
+ * Montgomery Avenue address, and ride apps get it wrong in different ways:
+ * Uber and map apps find the building by its listed name, Lyft needs the
+ * intersection and a word to the driver. Empty when nothing is at Ashbridge.
+ */
+function ashbridgeDirectionsLines_(items) {
+  const atAshbridge = (items || []).some(item => /^ashbridge\b/i.test(String(item.location || '').trim()));
+  if (!atAshbridge) return [];
+  return [
+    '',
+    'Getting to Ashbridge House: the park driveway is on Airdale Road, between two stone pillars, not on Montgomery Avenue.',
+    '  • Uber or GPS: search for "New Horizons at Ashbridge House, Bryn Mawr". It takes you to the front door.',
+    '  • Lyft: set your drop-off to "Montgomery Ave & Airdale Rd, Bryn Mawr" and ask your driver to turn onto ' +
+      'Airdale Road and drop you at the circle in front of the house.',
+    `  • Lost on the way? Call us at ${CENTER_PHONE}.`
+  ];
+}
+
 /** "Your New Horizons programs for the week of Mon, Nov 23". */
 function buildWeeklyEmailSubject(weekKey) {
   return `Your ${centerShortNameForMail_()} programs for the week of ` +
@@ -491,6 +511,7 @@ function buildWeeklyEmailBody(names, weekKey, items, todayKey, email) {
     lines.push('You are on the waitlist for:');
     waiting.forEach(item => lines.push(itemLine_(item, true)));
   }
+  ashbridgeDirectionsLines_(active).forEach(line => lines.push(line));
   lines.push('');
   lines.push('This is your one reminder for the week. If you sign up for something else this week, ' +
     'we will send a short note about just that.');
@@ -516,6 +537,7 @@ function buildAddedToWeekBody(names, weekKey, added, email) {
     : `You are now registered for these, in the week of ${weekRangeLabel_(weekKey)}:`);
   lines.push('');
   added.forEach(item => lines.push(itemLine_(item, true)));
+  ashbridgeDirectionsLines_(added.filter(item => !item.waitlisted)).forEach(line => lines.push(line));
   lines.push('');
   lines.push('Everything else in your week is as in our last email.');
   lines.push('');
