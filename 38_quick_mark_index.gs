@@ -639,6 +639,8 @@ function collectKnownProgramChoices(location, registrantRows, options) {
       // An ALWAYS-OPEN event (99zv): undated by design, and resolved to today at
       // the moment of the mark rather than to the nearest session.
       standingEvent: !!(options && options.standingEvent),
+      // A past session made by hand (99zzm) — no calendar event behind it.
+      manual: !!(options && options.manual),
       // { eventId, end, slotMinutes } for a [Personalized Assistance] session,
       // null for every other one. It is what lets the dialog offer the free
       // APPOINTMENT TIMES on that session — a desk booking one of these has to
@@ -667,6 +669,7 @@ function collectKnownProgramChoices(location, registrantRows, options) {
         const isAssistance = map['Personalized_Assistance'] !== undefined &&
           isAssistanceColumnValue(row[map['Personalized_Assistance']]);
         note(row[map['Clean_Title']], row[map['Location']], row[map['Event_Date']], {
+          manual: isManualSessionEventId(row[map['Event_ID']]),
           appointment: isAssistance ? {
             eventId: String(row[map['Event_ID']] || '').trim(),
             end: map['Event_End'] === undefined ? null : coerceDate(row[map['Event_End']]),

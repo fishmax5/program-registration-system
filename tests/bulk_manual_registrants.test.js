@@ -360,7 +360,9 @@ assert.strictEqual(programs[0].todayKey, '2026-09-09');
    'progTitle', 'barFill', 'progText', 'log', 'stop', 'carryOn', 'another', 'status',
    // The lunch-served mode's own controls (see section 13).
    'programOnly', 'whoOnly', 'wantsFollowUp', 'whoPasteR', 'whoRosterR', 'whoTriageR', 'whoRosterL', 'whoTriageL', 'whoPaste', 'whoRoster', 'whoTriage', 'lunchOnly', 'lunchBuilding', 'lunchDates', 'lunchReviewBox', 'lunchReview',
-   'lunchCommit']
+   'lunchCommit',
+   // The past-session form (99zzm).
+   'pastTitle', 'pastTitles', 'pastBuilding', 'pastDate', 'pastStart', 'pastEnd', 'pastBtn', 'pastSay']
     .forEach(id => { const n = new Node('div'); n.id = id; body.appendChild(n); });
   // The mode switch: two radios, program ticked.
   ['program', 'lunch'].forEach(v => {
@@ -385,6 +387,7 @@ assert.strictEqual(programs[0].todayKey, '2026-09-09');
       if (sel === 'input.lunchDate:checked') {
         return all().filter(n => n.tagName === 'INPUT' && n.className === 'lunchDate' && n.checked);
       }
+      if (sel === 'input.date') return all().filter(n => n.tagName === 'INPUT' && n.className === 'date');
       if (sel === 'input.lunchDate') return all().filter(n => n.tagName === 'INPUT' && n.className === 'lunchDate');
       assert.strictEqual(sel, 'input.date:checked', `unexpected selector ${sel}`);
       return all().filter(n => n.tagName === 'INPUT' && n.className === 'date' && n.checked);
@@ -402,6 +405,11 @@ assert.strictEqual(programs[0].todayKey, '2026-09-09');
   };
   let started = null;
   let lunchSent = null;
+  let pastSent = null;
+  // A hand-made past session (99zzm), as createManualPastSession answers.
+  const PAST_ANSWER = { ok: true, existing: false, dateKey: '2026-09-02', program: {
+    key: 'A|Book Talk', title: 'Book Talk', location: 'A', label: 'Book Talk — A (0 upcoming, 1 past)', todayKey: '2026-09-09',
+    sessions: [{ value: 'Book Talk · 9/2', dateKey: '2026-09-02', dateLabel: 'Sep 2', past: true, manual: true }] } };
   // What the roster button's server call answers with — everybody already on
   // the program, in the review's own shape (bulkRosterPeopleFrom_).
   let ROSTER_ANSWER = { ok: false, message: 'nothing' };
@@ -415,6 +423,7 @@ assert.strictEqual(programs[0].todayKey, '2026-09-09');
         if (k === 'listBulkRegistrantPrograms') return () => { if (onSuccess) onSuccess([PROGRAM]); };
         if (k === 'startBulkRegistrants') return args => { started = args; if (onSuccess) onSuccess({ ok: true, exists: true, active: false, done: true, lines: [] }); };
         if (k === 'startBulkLunchServed') return args => { lunchSent = args; if (onSuccess) onSuccess({ ok: true, exists: true, active: false, done: true, lines: [] }); };
+        if (k === 'createManualPastSession') return args => { pastSent = args; if (onSuccess) onSuccess(PAST_ANSWER); };
         if (k === 'previewBulkRegistrantsFromRoster') return () => { if (onSuccess) onSuccess(ROSTER_ANSWER); };
         return () => {};
       }
@@ -725,6 +734,23 @@ assert.strictEqual(programs[0].todayKey, '2026-09-09');
   assert.strictEqual(vm.runInContext('LROWS.length', page), 0);
   assert.strictEqual($('programOnly').style.display, '');
   console.log('bulk lunch served dialog: ok');
+
+  // A past session never on a calendar (99zzm): the button sends the four
+  // facts, and the answer becomes the chosen program, with "mark attended"
+  // and only that date ticked.
+  $('pastTitle').value = 'Book Talk'; $('pastBuilding').value = 'A';
+  $('pastDate').value = '2026-09-02'; $('pastStart').value = '10:00'; $('pastEnd').value = '';
+  $('pastBtn').fire('click');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(pastSent)),
+    { title: 'Book Talk', location: 'A', dateKey: '2026-09-02', start: '10:00', end: '' });
+  assert.strictEqual($('program').value, 'A|Book Talk', 'the new session is chosen');
+  assert.ok($('program').options.some(o => o.value === 'A|Book Talk'), 'and added to the list');
+  assert.strictEqual($('action').value, 'attended');
+  assert.strictEqual($('recurrence').value, 'picked');
+  assert.deepStrictEqual(doc.querySelectorAll('input.date:checked').map(c => c.value), ['2026-09-02'],
+    'the past date is ticked even though past dates start unticked');
+  assert.ok(/Added/.test($('pastSay').textContent), $('pastSay').textContent);
+  console.log('bulk past session: ok');
 }
 console.log('bulk attended review: ok');
 console.log('bulk update actions: ok');
