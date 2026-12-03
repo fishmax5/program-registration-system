@@ -946,6 +946,7 @@ function buildQuickMarkHtml(preloadedIndex) {
     var s = String(status || '').trim();
     if (s === 'Cancelled') return '(cancelled)';
     if (s === 'Waitlisted') return '(waiting list)';
+    if (s === 'Expected') return '(expected — signing)';
     return '';
   }
 
@@ -1586,7 +1587,10 @@ function buildQuickMarkHtml(preloadedIndex) {
     if (!bucket || !bucket.keys) return false;
     var key = nameKeyOf(name);
     var times = bucket.times || [];
+    var statuses = bucket.statuses || [];
     for (var i = 0; i < bucket.keys.length; i++) {
+      // 'Expected' is a signing session's parent client (99zzm): listed, no row yet.
+      if (statuses[i] === 'Expected') continue;
       if (bucket.keys[i] === key && (times[i] || '') === (time || '')) return true;
     }
     return false;
@@ -2022,7 +2026,8 @@ function buildQuickMarkHtml(preloadedIndex) {
     var newNames = walkInNames();
     var what = describeMark(attended, lunch, signup, register, waitlist);
 
-    if (newNames.length && !window.confirm(walkInQuestion(newNames, session, what))) {
+    // A [Signing] session takes no registration, so there is nothing to ask (99zzm).
+    if (newNames.length && !(session && session.signing) && !window.confirm(walkInQuestion(newNames, session, what))) {
       say('Nothing added — ' + newNames.join(', ') + ' not put on the list.', '');
       return;
     }

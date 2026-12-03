@@ -586,7 +586,9 @@ const QUICK_MARK_CACHE_KEY = 'QUICK_MARK_INDEX_V2';
 // list)" beside a name. A stored copy from before that has every status
 // blank, and the panel would offer "put them back on" to somebody who was
 // never off it.
-const QUICK_MARK_INDEX_SCHEMA = 5;
+// 6: a [Signing] session carries `signing`, and its bucket lists the parent
+// program's people as 'Expected' (99zzm_signing_sessions.gs).
+const QUICK_MARK_INDEX_SCHEMA = 6;
 /**
  * CacheService caps one value at 100KB. The index for a workbook with a year
  * of history is bigger than that even gzipped, so it is stored as a manifest

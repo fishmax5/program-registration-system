@@ -71,6 +71,11 @@ defineLazyGlobal_('DESCRIPTION_TAG_READERS', () => ([
       'the form asks for a time.'
   },
   {
+    key: 'isSigning', label: SIGNING_TAG, pattern: SIGNING_WORDS_REGEX,
+    describe: () => 'A drop-in SIGNING session for the program of the same title: no form, its own ' +
+      'attendance, and the program\'s people offered at the door. Works in the event TITLE only.'
+  },
+  {
     key: 'grouped', label: 'Grouped', pattern: /\b(Grouped|Fixed)\b/i,
     describe: () => 'One form for the whole series, rather than one form per calendar month.'
   },

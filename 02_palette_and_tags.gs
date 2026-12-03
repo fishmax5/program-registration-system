@@ -632,6 +632,26 @@ const WAITLIST_ONLY_COLUMN_VALUE = true;
 const ASSISTANCE_TAG = 'Personalized Assistance';
 
 /**
+ * SIGNING — the [Signing] tag. A drop-in SESSION attached to a program of the
+ * same title: open hours where the program's own clients come back (a will
+ * signed, a document collected) and nobody registers. Generic — any program
+ * can have one. Typed in the event TITLE ("Low Cost Wills [Signing]"),
+ * because the title is what decides a session's identity and the tag has to
+ * change it: the session is filed as "<title> Signing" (SIGNING_TITLE_SUFFIX),
+ * so it is its own Event_ID, its own group and its own attendance figure, and
+ * it is never folded onto the parent's appointment form even on a day the
+ * parent also meets. It implies [No Registration] and cancels
+ * [Personalized Assistance]: no form, no link, no slots. The door app and
+ * Quick Mark offer the PARENT program's people at that building as the
+ * expected list, and signing one in writes an Active + Attended row with no
+ * "add a new row?" question. See 99zzm.
+ */
+const SIGNING_TAG = 'Signing';
+const SIGNING_WORDS_REGEX = /\bSigning\b/i;
+/** The word a signing session's stored title ends in. Also what an event already titled "… Signing" matches. */
+const SIGNING_TITLE_SUFFIX = 'Signing';
+
+/**
  * What gets READ as the assistance tag — as permissive as the club and
  * shared-location ones, and for the same reason: staff type it by hand into a
  * calendar description and will spell it however it comes to them. "1-on-1",

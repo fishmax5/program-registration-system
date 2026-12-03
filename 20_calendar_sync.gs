@@ -71,6 +71,7 @@ defineLazyGlobal_('RECOGNIZED_TAG_PATTERNS', () => ([
   NO_REGISTRATION_WORDS_REGEX,
   WAITLIST_ONLY_WORDS_REGEX,
   ASSISTANCE_WORDS_REGEX,
+  SIGNING_WORDS_REGEX,
   /\b(Grouped|Fixed)\b/i,
   /\b(Monthly|Regular)\b/i
 ]));
@@ -185,6 +186,9 @@ function parseSettingsBrackets(text) {
   // one deliberately is not.
   let waitlistOnly = false;
   let isAssistance = false;
+  // [Signing] — read here, ACTED ON by parseEventTitle() only (see SIGNING_TAG).
+  // Not sawAny: in a title it is the supported place, not a legacy bracket.
+  let isSigning = false;
   // 0 = "not stated"; the caller falls back to APPOINTMENT_SLOT_MINUTES.
   let slotMinutes = 0;
   // 0 = "no limit". See ASSISTANCE_TAG — Gerry will not see the same person
@@ -244,6 +248,7 @@ function parseSettingsBrackets(text) {
     // its own is a statement about appointments and therefore says the
     // program is one, whether or not the word was typed.
     if (ASSISTANCE_WORDS_REGEX.test(content)) { isAssistance = true; sawAny = true; }
+    if (SIGNING_WORDS_REGEX.test(content)) isSigning = true;
     const slotMatch = /Slots?:\s*(\d+)/i.exec(content);
     if (slotMatch) {
       const minutes = parseInt(slotMatch[1], 10);
@@ -275,7 +280,7 @@ function parseSettingsBrackets(text) {
     }
   }
   return { capacity, isFixed, isShared, isClub, noRegistration, waitlistOnly, isAssistance,
-    slotMinutes, maxPerMonth, sawAny, explicitGrouping };
+    slotMinutes, maxPerMonth, sawAny, explicitGrouping, isSigning };
 }
 
 /**
@@ -341,20 +346,27 @@ function parseEventTitle(title) {
   // "Line Dancing w/ IBX", "w/IBX" and "with IBX" are one program typed three
   // ways; they all come out as ONE spelling here, so Event_ID, the group key
   // and every reader downstream agree without each having to fold titles.
-  const cleanTitle = canonicalEventTitle_(typedTitle);
+  // [Signing] in the title files the event as "<title> Signing" — its own
+  // session and Event_ID, linked to the program of the typed title (SIGNING_TAG).
+  // An event already TITLED "… Signing" needs no tag to keep its rows: the
+  // same canonical spelling comes back either way.
+  const isSigning = !!legacy.isSigning;
+  const cleanTitle = canonicalEventTitle_(isSigning ? signingSessionTitle(typedTitle) : typedTitle);
 
   return {
     cleanTitle,
+    isSigning,
+    signingParentTitle: isSigning ? typedTitle : '',
     isTentative,
     isCancelled,
     legacyCapacity: legacy.capacity,
     legacyIsFixed: legacy.isFixed,
     legacyIsShared: legacy.isShared,
     legacyIsClub: legacy.isClub,
-    legacyNoRegistration: legacy.noRegistration,
+    legacyNoRegistration: legacy.noRegistration || isSigning,
     legacyWaitlistOnly: legacy.waitlistOnly,
-    legacyIsAssistance: legacy.isAssistance,
-    legacySlotMinutes: legacy.slotMinutes,
+    legacyIsAssistance: legacy.isAssistance && !isSigning,
+    legacySlotMinutes: isSigning ? 0 : legacy.slotMinutes,
     legacyMaxPerMonth: legacy.maxPerMonth,
     hasLegacyBrackets: legacy.sawAny
   };
@@ -490,18 +502,26 @@ function resolveEventSettings(event, parsedTitle) {
     : (parsedTitle.legacyIsFixed || isDetectedGroupedSeries(event));
   const isShared = fromDescription.isShared || parsedTitle.legacyIsShared || false;
   const isClub = fromDescription.isClub || parsedTitle.legacyIsClub || false;
-  const noRegistration = fromDescription.noRegistration || parsedTitle.legacyNoRegistration || false;
+  const noRegistrationTagged = fromDescription.noRegistration || parsedTitle.legacyNoRegistration || false;
   const waitlistOnly = fromDescription.waitlistOnly || parsedTitle.legacyWaitlistOnly || false;
-  const isAssistance = fromDescription.isAssistance || parsedTitle.legacyIsAssistance || false;
-  const slotMinutes = fromDescription.slotMinutes || parsedTitle.legacySlotMinutes || 0;
-  const maxPerMonth = fromDescription.maxPerMonth || parsedTitle.legacyMaxPerMonth || 0;
+  // A signing session is a drop-in whatever its description says — it is
+  // usually the parent's description copied, [Personalized Assistance] and all.
+  const isSigning = !!parsedTitle.isSigning;
+  const noRegistration = isSigning || noRegistrationTagged;
+  const isAssistance = !isSigning && (fromDescription.isAssistance || parsedTitle.legacyIsAssistance || false);
+  const slotMinutes = isSigning ? 0 : (fromDescription.slotMinutes || parsedTitle.legacySlotMinutes || 0);
+  const maxPerMonth = isSigning ? 0 : (fromDescription.maxPerMonth || parsedTitle.legacyMaxPerMonth || 0);
+  if (fromDescription.isSigning && !isSigning) {
+    log(`ℹ️ "${parsedTitle.cleanTitle}" has [${SIGNING_TAG}] in its DESCRIPTION. That tag only works in the ` +
+      `event TITLE (e.g. "${parsedTitle.cleanTitle} [${SIGNING_TAG}]"), because it changes which session the event is.`);
+  }
 
   if (parsedTitle.hasLegacyBrackets && !fromDescription.sawAny) {
     log(`ℹ️ "${parsedTitle.cleanTitle}" still carries its settings in the TITLE. That still works, but the supported ` +
       `place is now the event DESCRIPTION — move "[Cap: N]" / "[Grouped]" / "[Club]" there and drop them from the title.`);
   }
   return { capacity, isFixed, isShared, isClub, noRegistration, waitlistOnly, isAssistance,
-    slotMinutes, maxPerMonth };
+    slotMinutes, maxPerMonth, isSigning };
 }
 
 /**
@@ -510,7 +530,7 @@ function resolveEventSettings(event, parsedTitle) {
  */
 const EVENT_SETTING_KEYS =
   ['capacity', 'isFixed', 'isShared', 'isClub', 'noRegistration', 'waitlistOnly', 'isAssistance',
-    'slotMinutes', 'maxPerMonth'];
+    'slotMinutes', 'maxPerMonth', 'isSigning'];
 
 /**
  * Copies a resolveEventSettings() answer onto a parseEventTitle() result, and

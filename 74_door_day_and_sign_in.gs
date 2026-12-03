@@ -216,6 +216,9 @@ function readWalkInDay(location, dateKeyOverride) {
         // is the only attendance number one of these will ever have.
         noRegistration: map['No_Registration'] !== undefined &&
           isTruthyCheckbox(row[map['No_Registration']]),
+        // A drop-in date of another program (99zzm): its people are offered.
+        signing: map['No_Registration'] !== undefined &&
+          isSigningSession(title, row[map['No_Registration']]),
         order: d.getHours() * 60 + d.getMinutes(),
         // Minutes since midnight, so the page can say what is on NOW and what
         // is starting soon. endMin is null where the row has no end on the
@@ -261,6 +264,13 @@ function readWalkInDay(location, dateKeyOverride) {
   const pastFrom = parseDateKey(dateKey);
   pastFrom.setMonth(pastFrom.getMonth() - DOOR_PAST_REGISTRANT_MONTHS);
   const pastFromKey = formatDateKey(pastFrom);
+  // SIGNING SESSIONS (99zzm) expect the parent program's clients, whose
+  // appointments may be months back or still ahead — so a row of a parent
+  // program is kept from further back and from any later date.
+  const signingTitles = programs.filter(p => p.signing).map(p => p.title);
+  const signingFrom = parseDateKey(dateKey);
+  signingFrom.setMonth(signingFrom.getMonth() - SIGNING_PARENT_LOOKBACK_MONTHS);
+  const signingFromKey = formatDateKey(signingFrom);
   const reg = ss ? ss.getSheetByName(SHEET_NAMES.REGISTRANT_DASH) : null;
   if (reg) {
     const headers = HEADERS.All_Registrants;
@@ -271,6 +281,11 @@ function readWalkInDay(location, dateKeyOverride) {
       if (!d) return;
       const rowKey = formatDateKey(d);
       if (rowKey !== dateKey) {
+        if (signingTitles.length && rowKey >= signingFromKey &&
+            signingTitles.some(t => isSigningParentTitle(row[map['Event']], t))) {
+          collectPastRegistrantRow(pastRows, row, map, rowKey, signingFromKey, '9999-12-31');
+          return;
+        }
         collectPastRegistrantRow(pastRows, row, map, rowKey, pastFromKey, dateKey);
         return;
       }
@@ -500,6 +515,13 @@ function foldPastRegistrants(pastRows, programs, peopleByKey) {
   const byTitleKey = {};
   programs.forEach(program => {
     const key = programTitleMatchKey(program.title) || normalizeNameKey(program.title);
+    if (key && !byTitleKey[key]) byTitleKey[key] = program;
+  });
+  // A signing session (99zzm) also claims its PARENT's rows — after the real
+  // programs, so a parent session on the same day keeps its own regulars.
+  programs.forEach(program => {
+    if (!program.signing) return;
+    const key = programTitleMatchKey(signingParentTitle(program.title));
     if (key && !byTitleKey[key]) byTitleKey[key] = program;
   });
 
