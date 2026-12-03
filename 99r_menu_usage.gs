@@ -179,6 +179,7 @@ function menu_openVolunteerHoursTab() { recordMenuUsage_('openVolunteerHoursTab'
 function menu_organizeGeneratedFiles() { recordMenuUsage_('organizeGeneratedFiles'); return organizeGeneratedFiles(); }
 function menu_chooseSystemHomeFolder() { recordMenuUsage_('chooseSystemHomeFolder'); return chooseSystemHomeFolder(); }
 function menu_installMembershipApplicationAlert() { recordMenuUsage_('installMembershipApplicationAlert'); return installMembershipApplicationAlert(); }
+function menu_addPastMembershipApplicationsToRoll() { recordMenuUsage_('addPastMembershipApplicationsToRoll'); return addPastMembershipApplicationsToRoll(); }
 function menu_previewLegacyTabMerge() { recordMenuUsage_('previewLegacyTabMerge'); return previewLegacyTabMerge(); }
 function menu_pushLunchMenuToForms() { recordMenuUsage_('pushLunchMenuToForms'); return pushLunchMenuToForms(); }
 function menu_pushProgramQuestionsToForms() { recordMenuUsage_('pushProgramQuestionsToForms'); return pushProgramQuestionsToForms(); }

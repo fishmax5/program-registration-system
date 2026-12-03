@@ -607,6 +607,9 @@ function buildAdminMenu_(ui, title) {
         .addItem('\ud83d\uddc2\ufe0f Organize Generated Files', menuFn_('organizeGeneratedFiles'))
         .addItem('\ud83d\udcc1 Choose System Home Folder\u2026', menuFn_('chooseSystemHomeFolder'))
         .addItem('\ud83d\udce7 Install Membership Application Alert', menuFn_('installMembershipApplicationAlert'))
+        // Its other half (99zt-b): every application already on the form, onto
+        // Member_Roll. New ones go on by themselves as they are submitted.
+        .addItem('\ud83d\udc65 Add Online Applications to the Roll', menuFn_('addPastMembershipApplicationsToRoll'))
         // For a workbook upgraded from the version that put the office on every
         // event's guest list: it takes those addresses back off the upcoming
         // events (the office is mailed a digest instead now — see section 5b).
