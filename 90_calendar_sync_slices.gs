@@ -160,12 +160,12 @@ function runCalendarSyncSlice(options) {
     label: 'Calendar sync',
     propKey: CALENDAR_SYNC_STATE_PROP_KEY,
     resumeHandler: CALENDAR_SYNC_RESUME_HANDLER,
-    budgetMs: getSyncSliceBudgetMs(),
+    budgetMs: getSyncSliceBudgetMsForThisRun(),
     resumeDelayMs: CALENDAR_SYNC_RESUME_DELAY_MS,
     // PAST THE BUDGET, not a fixed ten minutes: the budget is Config's
     // Sync_Minutes_Per_Run (25 by default), and a watchdog that fires inside a
     // slice still running is a second slice started on top of it.
-    watchdogDelayMs: getSyncSliceBudgetMs() + CALENDAR_SYNC_WATCHDOG_DELAY_MS,
+    watchdogDelayMs: getSyncSliceBudgetMsForThisRun() + CALENDAR_SYNC_WATCHDOG_DELAY_MS,
     maxSlices: CALENDAR_SYNC_MAX_SLICES,
     maxStalledSlices: CALENDAR_SYNC_MAX_STALLED_SLICES,
     // A calendar sync meets an event or a form it cannot read most weeks. One

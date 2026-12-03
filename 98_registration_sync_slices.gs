@@ -80,6 +80,18 @@ const DEFAULT_SYNC_BUDGET_MINUTES = 25;
  * account the number could be true of, so it is a typo rather than a policy.
  */
 const MIN_SYNC_BUDGET_MINUTES = 1;
+
+/**
+ * THE BUDGET WHEN A PERSON PRESSED THE BUTTON (getSyncSliceBudgetMsForThisRun,
+ * 15). A menu execution is stopped at INTERACTIVE_EXECUTION_CEILING_MINUTES
+ * whatever the account, and a slice keeps working PAST its budget until the
+ * step in hand ends (a calendar group, a tail step) — plus the confirmation,
+ * the lock wait and the finishing writes all count against the same six
+ * minutes. Half the ceiling is the headroom; tests/menu_sync_budget.test.js
+ * holds it below the ceiling.
+ */
+const INTERACTIVE_SYNC_BUDGET_MINUTES = 3;
+const INTERACTIVE_EXECUTION_CEILING_MINUTES = 6;
 const MAX_SYNC_BUDGET_MINUTES = 55;
 
 /** Where a part-finished sync remembers what is left. Versioned like every stored shape. */
@@ -467,14 +479,14 @@ function runRegistrationSyncSlice(options) {
     propKey: REGISTRATION_SYNC_STATE_PROP_KEY,
     label,
     resumeHandler: REGISTRATION_SYNC_RESUME_HANDLER,
-    budgetMs: getSyncSliceBudgetMs(),
+    budgetMs: getSyncSliceBudgetMsForThisRun(),
     resumeDelayMs: REGISTRATION_SYNC_RESUME_DELAY_MS,
     // PAST THE BUDGET. This was a flat five minutes against a 25-minute
     // budget, so every long slice had its own successor fire ON TOP of it at
     // minute five — which on 2026-09-25 was resumeRegistrationSync (M0TZTM)
     // starting while syncRegistrations (oHmUKQ) was still importing, and
     // getting in once the script lock had lapsed (see 99w).
-    watchdogDelayMs: getSyncSliceBudgetMs() + REGISTRATION_SYNC_WATCHDOG_DELAY_MS,
+    watchdogDelayMs: getSyncSliceBudgetMsForThisRun() + REGISTRATION_SYNC_WATCHDOG_DELAY_MS,
     maxSlices: REGISTRATION_SYNC_MAX_SLICES,
     maxStalledSlices: REGISTRATION_SYNC_MAX_STALLED_SLICES,
     // A sync meets a form it cannot read most weeks; one bad slice is not a
@@ -591,6 +603,39 @@ function resumeRegistrationSync() {
   const outcome = runRegistrationSyncSlice({ openWindow: false });
   if (outcome && outcome.finished) warmQuickMarkAfterSync_();
   return outcome;
+}
+
+/**
+ * THE REGISTRATION HALF OF "UPDATE EVERYTHING NOW", STARTED BY TRIGGER.
+ *
+ * syncEverythingNow (16) runs in a person's six-minute execution and must not
+ * spend it on a second sync, so it arms this one-off trigger instead. The
+ * handler is syncRegistrations() itself — with no event object, which is what
+ * a menu press passes, so the every-three-hours rule for the hourly trigger
+ * (registrationSyncDueFromTrigger_) does not hold the person's update back.
+ * It runs as a trigger, so it gets the full Config budget and hands on as any
+ * sync does.
+ */
+const REGISTRATION_SYNC_AFTER_MENU_HANDLER = 'startRegistrationSyncAfterMenu';
+const REGISTRATION_SYNC_AFTER_MENU_DELAY_MS = 60 * 1000;
+
+function scheduleRegistrationSyncAfterMenu_() {
+  try {
+    armSlicedJobResume(REGISTRATION_SYNC_AFTER_MENU_HANDLER, REGISTRATION_SYNC_AFTER_MENU_DELAY_MS);
+    return true;
+  } catch (err) {
+    // No trigger could be made. The hourly sync still imports; say so rather
+    // than running the sync here and meeting the ceiling again.
+    log(`⚠️ Could not schedule the registration sync after Update Everything Now: ${err}. ` +
+      'The next scheduled sync will import them.');
+    return false;
+  }
+}
+
+function startRegistrationSyncAfterMenu() {
+  // The one-off trigger is spent; take it off the project's list.
+  deleteSlicedJobResumeTriggers(REGISTRATION_SYNC_AFTER_MENU_HANDLER);
+  return syncRegistrations();
 }
 
 /**

@@ -255,6 +255,30 @@ function getSyncSliceBudgetMs() {
   return minutes * 60 * 1000;
 }
 
+/**
+ * HOW LONG A SLICE MAY WORK IN THIS EXECUTION — the Config budget above, cut
+ * to INTERACTIVE_SYNC_BUDGET_MINUTES when a PERSON started the run.
+ *
+ * Config's Sync_Minutes_Per_Run (25 by default) is sized for a TRIGGER, which
+ * on Workspace may run thirty minutes. A run started from the menu is a user
+ * execution, and Apps Script stops those at SIX — with "Exceeded maximum
+ * execution time" on the person's screen and no `finally`. So every menu press
+ * of a sync was a 25-minute slice in a 6-minute box: the budget never ran out
+ * before the ceiling did, the hand-off that exists for exactly this never
+ * fired, and the work after the kill silently did not happen (Caroline, Dec
+ * 2026, on Update Everything Now). A press now works a few minutes and hands
+ * the rest to a trigger, which has the room.
+ *
+ * "A person started it" is read as "there is a spreadsheet UI": getUi() throws
+ * in every trigger and web-app execution. A false positive (an installable
+ * edit trigger) only costs an earlier hand-off, never a kill.
+ */
+function getSyncSliceBudgetMsForThisRun() {
+  const configured = getSyncSliceBudgetMs();
+  if (!tryGetUi_()) return configured;
+  return Math.min(configured, INTERACTIVE_SYNC_BUDGET_MINUTES * 60 * 1000);
+}
+
 function seedOrderAheadRow(sheet) {
   const section = CONFIG_LAYOUT.ORDER_AHEAD;
   const cell = sheet.getRange(CONFIG_DATA_START_ROW, section.startCol);

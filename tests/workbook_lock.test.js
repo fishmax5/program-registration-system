@@ -108,9 +108,9 @@ rawLockFree = true;
 
 // --- The watchdog ----------------------------------------------------------
 check('the registration watchdog is added to the budget',
-  /watchdogDelayMs:\s*getSyncSliceBudgetMs\(\)\s*\+\s*REGISTRATION_SYNC_WATCHDOG_DELAY_MS/.test(sandbox.src98), true);
+  /watchdogDelayMs:\s*getSyncSliceBudgetMsForThisRun\(\)\s*\+\s*REGISTRATION_SYNC_WATCHDOG_DELAY_MS/.test(sandbox.src98), true);
 check('the calendar watchdog is added to the budget',
-  /watchdogDelayMs:\s*getSyncSliceBudgetMs\(\)\s*\+\s*CALENDAR_SYNC_WATCHDOG_DELAY_MS/.test(sandbox.src90), true);
+  /watchdogDelayMs:\s*getSyncSliceBudgetMsForThisRun\(\)\s*\+\s*CALENDAR_SYNC_WATCHDOG_DELAY_MS/.test(sandbox.src90), true);
 check('both syncs take the lease-backed lock',
   [sandbox.src98.indexOf("workbookLock('Registration sync')") !== -1,
     sandbox.src90.indexOf("workbookLock('Calendar sync')") !== -1], [true, true]);

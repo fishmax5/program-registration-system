@@ -154,14 +154,52 @@ function refreshMyPermissions() {
 }
 
 function syncEverythingNow() {
+  // ONE SLICE HERE, THE REST BY TRIGGER. This used to run syncCalendars() and
+  // then syncRegistrations() back to back in this one menu execution, each
+  // with the trigger-sized 25-minute budget — inside the six minutes Apps
+  // Script gives a person's click. On a busy workbook the calendar slice alone
+  // outran that, and Caroline got "Exceeded maximum execution time" with the
+  // registrations never started (Dec 2026).
+  //
+  // Now: the calendar slice runs here on the interactive budget
+  // (getSyncSliceBudgetMsForThisRun, 15) and hands its remainder on by its own
+  // trigger as it always could; the registration sync is not run here at all
+  // but STARTED by a one-off trigger, in an execution with the room for it.
+  // If the calendar is still being worked through when that fires, the
+  // registration slice waits on the workbook lock and its watchdog retries —
+  // the same as two scheduled syncs meeting.
   const before = getLastSyncTime();
-  syncCalendars();
-  // Nothing to do with the answer to the confirmation: syncCalendars() returns
-  // quietly whether it ran, was declined, or stood down for a bootstrap. The
-  // import is safe and useful in all three cases, and standing down is
-  // something it decides for itself.
-  syncRegistrations();
-  log(`syncEverythingNow: calendar + registrations pass finished (last import before this run: ${before}).`);
+  const outcome = syncCalendars();
+  // syncCalendars() returns nothing when it was declined, paused or stood
+  // down; the registration import is still safe and useful in all three
+  // cases, and standing down is something it decides for itself.
+  scheduleRegistrationSyncAfterMenu_();
+  log(`syncEverythingNow: calendar slice done (finished: ${!!(outcome && outcome.finished)}); ` +
+    `registration sync handed to a trigger (last import before this run: ${before}).`);
+  tellEverythingContinuesInBackground_(outcome);
+  return outcome;
+}
+
+/**
+ * The alert that replaces the spinner. Said whether or not the calendar
+ * finished here, because the registrations never do: they are always on the
+ * trigger now, and somebody who closes the workbook needs to know that is fine.
+ */
+function tellEverythingContinuesInBackground_(outcome) {
+  const ui = tryGetUi_();
+  if (!ui) return;
+  const calendarLine = outcome && outcome.finished
+    ? 'The calendars have been read.'
+    : 'The calendars are still being read — that carries on by itself.';
+  try {
+    ui.alert('Update started',
+      `${calendarLine}\n\nThe registrations are being imported in the background, starting in ` +
+      'about a minute. It can take a while on a busy day; you can close this workbook and keep ' +
+      'working — nothing else needs pressing.',
+      ui.ButtonSet.OK);
+  } catch (err) {
+    toastIfPossible('Update continues in the background — nothing else needs pressing.');
+  }
 }
 
 function buildAppMenu(ui, includeAdmin, role) {
