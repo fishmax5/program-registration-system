@@ -1589,7 +1589,7 @@ function buildQuickMarkHtml(preloadedIndex) {
     var times = bucket.times || [];
     var statuses = bucket.statuses || [];
     for (var i = 0; i < bucket.keys.length; i++) {
-      // 'Expected' is a signing session's parent client (99zzm): listed, no row yet.
+      // 'Expected' is a signing session's parent client (99zzn): listed, no row yet.
       if (statuses[i] === 'Expected') continue;
       if (bucket.keys[i] === key && (times[i] || '') === (time || '')) return true;
     }
@@ -2026,7 +2026,7 @@ function buildQuickMarkHtml(preloadedIndex) {
     var newNames = walkInNames();
     var what = describeMark(attended, lunch, signup, register, waitlist);
 
-    // A [Signing] session takes no registration, so there is nothing to ask (99zzm).
+    // A [Signing] session takes no registration, so there is nothing to ask (99zzn).
     if (newNames.length && !(session && session.signing) && !window.confirm(walkInQuestion(newNames, session, what))) {
       say('Nothing added — ' + newNames.join(', ') + ' not put on the list.', '');
       return;

@@ -587,7 +587,7 @@ const QUICK_MARK_CACHE_KEY = 'QUICK_MARK_INDEX_V2';
 // blank, and the panel would offer "put them back on" to somebody who was
 // never off it.
 // 6: a [Signing] session carries `signing`, and its bucket lists the parent
-// program's people as 'Expected' (99zzm_signing_sessions.gs).
+// program's people as 'Expected' (99zzn_signing_sessions.gs).
 const QUICK_MARK_INDEX_SCHEMA = 6;
 /**
  * CacheService caps one value at 100KB. The index for a workbook with a year

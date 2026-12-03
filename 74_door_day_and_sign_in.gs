@@ -216,7 +216,7 @@ function readWalkInDay(location, dateKeyOverride) {
         // is the only attendance number one of these will ever have.
         noRegistration: map['No_Registration'] !== undefined &&
           isTruthyCheckbox(row[map['No_Registration']]),
-        // A drop-in date of another program (99zzm): its people are offered.
+        // A drop-in date of another program (99zzn): its people are offered.
         signing: map['No_Registration'] !== undefined &&
           isSigningSession(title, row[map['No_Registration']]),
         order: d.getHours() * 60 + d.getMinutes(),
@@ -264,7 +264,7 @@ function readWalkInDay(location, dateKeyOverride) {
   const pastFrom = parseDateKey(dateKey);
   pastFrom.setMonth(pastFrom.getMonth() - DOOR_PAST_REGISTRANT_MONTHS);
   const pastFromKey = formatDateKey(pastFrom);
-  // SIGNING SESSIONS (99zzm) expect the parent program's clients, whose
+  // SIGNING SESSIONS (99zzn) expect the parent program's clients, whose
   // appointments may be months back or still ahead — so a row of a parent
   // program is kept from further back and from any later date.
   const signingTitles = programs.filter(p => p.signing).map(p => p.title);
@@ -517,7 +517,7 @@ function foldPastRegistrants(pastRows, programs, peopleByKey) {
     const key = programTitleMatchKey(program.title) || normalizeNameKey(program.title);
     if (key && !byTitleKey[key]) byTitleKey[key] = program;
   });
-  // A signing session (99zzm) also claims its PARENT's rows — after the real
+  // A signing session (99zzn) also claims its PARENT's rows — after the real
   // programs, so a parent session on the same day keeps its own regulars.
   programs.forEach(program => {
     if (!program.signing) return;

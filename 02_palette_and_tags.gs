@@ -644,7 +644,7 @@ const ASSISTANCE_TAG = 'Personalized Assistance';
  * [Personalized Assistance]: no form, no link, no slots. The door app and
  * Quick Mark offer the PARENT program's people at that building as the
  * expected list, and signing one in writes an Active + Attended row with no
- * "add a new row?" question. See 99zzm.
+ * "add a new row?" question. See 99zzn.
  */
 const SIGNING_TAG = 'Signing';
 const SIGNING_WORDS_REGEX = /\bSigning\b/i;

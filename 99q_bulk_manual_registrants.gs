@@ -758,7 +758,8 @@ function listBulkRegistrantPrograms() {
  * per person (see registerOneBulkPerson_); what it never carries is a standing
  * place or "every date", because a chair at a time does not repeat.
  */
-function groupBulkRegistrantPrograms_(choices, bookedTimes) {
+function groupBulkRegistrantPrograms_(choices, bookedTimes, options) {
+  const keepPastOnly = !!(options && options.keepPastOnly);
   const todayKey = formatDateKey(new Date());
   const sinceKey = formatDateKey(new Date(Date.now() - BULK_REGISTRANT_LOOKBACK_DAYS * 86400000));
   const horizonKey = deskMonthHorizonKey(new Date());
@@ -785,6 +786,9 @@ function groupBulkRegistrantPrograms_(choices, bookedTimes) {
       dateLabel: formatDateLabel(parseDateKey(choice.dateKey))
     };
     if (choice.dateKey < todayKey) session.past = true;
+    // A past session made by hand (99zzm) keeps its program on the list even
+    // when nothing is ahead: it exists only so somebody can be put on it.
+    if (choice.manual) session.manual = true;
     if (choice.appointment) {
       let times = [];
       try {
@@ -801,7 +805,7 @@ function groupBulkRegistrantPrograms_(choices, bookedTimes) {
     // A program whose only dates are past is not offered: there is nothing to
     // register anybody onto from today, and a list of finished programs would
     // bury the live ones.
-    .filter(p => p.sessions.some(s => !s.past))
+    .filter(p => keepPastOnly || p.sessions.some(s => !s.past || s.manual))
     .map(p => {
       p.sessions.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
       const ahead = p.sessions.filter(s => !s.past).length;
@@ -2653,6 +2657,18 @@ function buildBulkRegistrantsHtml() {
 <div id="programOnly">
 <h3>1. Program</h3>
 <select id="program" style="width:100%"><option value="">Loading…</option></select>
+<details id="pastBox" style="margin-top:6px"><summary>➕ Add a past session that is not on any calendar</summary>
+<p class="hint" style="margin:4px 0">For a class that ran but was never on a Google Calendar. No form is made;
+the session is added to the session table so people can be registered on it and marked attended, and it
+counts in Metrics like any other. Choose an existing title to count it with that program.</p>
+<input id="pastTitle" list="pastTitles" placeholder="Program title" style="width:260px">
+<datalist id="pastTitles"></datalist>
+<select id="pastBuilding"><option value="">Building…</option></select>
+<input id="pastDate" type="date">
+<input id="pastStart" type="time" title="Start"> – <input id="pastEnd" type="time" title="End (optional)">
+<button id="pastBtn" type="button">Add session</button>
+<span class="hint" id="pastSay"></span>
+</details>
 <h3>2. What to do with them</h3>
 <select id="action">
   <option value="register">Register them</option>
@@ -2882,6 +2898,40 @@ Mail follows the usual rules — nothing leaves between 5pm and 8am, and this li
     $('whoTriage').style.display = who === 'triage' ? '' : 'none';
     if (who !== 'paste') $('mapping').style.display = 'none';
   }
+
+  // ---- 1b. A past session never on a calendar (99zzm).
+  google.script.run.withSuccessHandler(function (c) {
+    c = c || {};
+    (c.titles || []).forEach(function (t) { var o = document.createElement('option'); o.value = t; $('pastTitles').appendChild(o); });
+    (c.buildings || []).forEach(function (b) { var o = el('option', b); o.value = b; $('pastBuilding').appendChild(o); });
+    if (c.todayKey) {
+      var d = new Date(c.todayKey + 'T12:00:00'); d.setDate(d.getDate() - 1);
+      $('pastDate').max = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+    }
+  }).manualPastSessionChoices();
+  $('pastBtn').addEventListener('click', function () {
+    var btn = this; btn.disabled = true; $('pastSay').textContent = 'Adding…';
+    google.script.run.withSuccessHandler(function (res) {
+      btn.disabled = false;
+      if (!res || !res.ok) { $('pastSay').textContent = (res && res.error) || 'Could not add it.'; return; }
+      var p = res.program, found = false;
+      for (var i = 0; i < PROGRAMS.length; i++) if (PROGRAMS[i].key === p.key) { PROGRAMS[i] = p; found = true; }
+      if (!found) { PROGRAMS.push(p); var o = el('option', p.label); o.value = p.key; $('program').appendChild(o); }
+      if (!TODAY) TODAY = p.todayKey || '';
+      $('program').value = p.key;
+      $('action').value = 'attended';
+      $('recurrence').value = 'picked';
+      // What the program and recurrence boxes' own change handlers do.
+      drawDates(); applyAction();
+      Array.prototype.forEach.call(document.querySelectorAll('input.date'), function (c) { c.checked = c.value === res.dateKey; });
+      ROWS.forEach(function (r) { if (r.rec.value !== 'own') r.rec.value = 'picked'; });
+      if (PEOPLE.length) check(); else evaluate();
+      $('pastSay').textContent = res.existing ? 'That session was already on the table — it is chosen above.'
+        : 'Added and chosen above, with “mark them attended”. Now add the people.';
+    }).withFailureHandler(function (err) { btn.disabled = false; $('pastSay').textContent = err.message; })
+      .createManualPastSession({ title: $('pastTitle').value, location: $('pastBuilding').value,
+        dateKey: $('pastDate').value, start: $('pastStart').value, end: $('pastEnd').value });
+  });
 
   // ---- 1. Program and dates.
   $('program').addEventListener('change', function () {

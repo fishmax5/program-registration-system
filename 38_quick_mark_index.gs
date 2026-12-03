@@ -380,7 +380,7 @@ function buildQuickMarkIndex(options) {
    */
   const namesBySession = {};
   // Signing sessions and their buckets, filled with the PARENT program's people
-  // after every real row is in (99zzm).
+  // after every real row is in (99zzn).
   const signingBuckets = [];
 
   // Which appointment times are already gone, for the assistance sessions
@@ -408,7 +408,7 @@ function buildQuickMarkIndex(options) {
       // desk book somebody into no slot at all.
       byAppointment: !!(choice.appointment && choice.dateKey),
       times: freeAppointmentTimesForChoice(choice, bookedTimes),
-      // Signing one in needs no "add a new row?" question (99zzm).
+      // Signing one in needs no "add a new row?" question (99zzn).
       signing: !!(choice.signing && choice.dateKey)
     });
     if (choice.signing && choice.dateKey) signingBuckets.push({ choice, bucket });
@@ -462,7 +462,7 @@ function buildQuickMarkIndex(options) {
     });
   });
 
-  // THE PARENT PROGRAM'S PEOPLE under each signing session (99zzm), marked
+  // THE PARENT PROGRAM'S PEOPLE under each signing session (99zzn), marked
   // SIGNING_EXPECTED_STATUS: they have no row on the signing session yet, and
   // marking one writes it. A second pass, so a real row on the signing session
   // always wins the name. A cancelled parent booking is not an expected client.
@@ -675,8 +675,10 @@ function collectKnownProgramChoices(location, registrantRows, options) {
       // An ALWAYS-OPEN event (99zv): undated by design, and resolved to today at
       // the moment of the mark rather than to the nearest session.
       standingEvent: !!(options && options.standingEvent),
-      // A [Signing] drop-in date of another program (99zzm).
+      // A [Signing] drop-in date of another program (99zzn).
       signing: !!(options && options.signing),
+      // A past session made by hand (99zzm) — no calendar event behind it.
+      manual: !!(options && options.manual),
       // { eventId, end, slotMinutes } for a [Personalized Assistance] session,
       // null for every other one. It is what lets the dialog offer the free
       // APPOINTMENT TIMES on that session — a desk booking one of these has to
@@ -707,6 +709,7 @@ function collectKnownProgramChoices(location, registrantRows, options) {
         note(row[map['Clean_Title']], row[map['Location']], row[map['Event_Date']], {
           signing: map['No_Registration'] !== undefined &&
             isSigningSession(row[map['Clean_Title']], row[map['No_Registration']]),
+          manual: isManualSessionEventId(row[map['Event_ID']]),
           appointment: isAssistance ? {
             eventId: String(row[map['Event_ID']] || '').trim(),
             end: map['Event_End'] === undefined ? null : coerceDate(row[map['Event_End']]),
@@ -2046,7 +2049,7 @@ function addQuickMarkWalkIn(sheet, args) {
   // confirmed:true. Same guard, somewhere it can actually be answered.
   // An always-open event has no registration to be missing, so nobody is asked
   // whether to "add a new row": signing in IS the whole of it (99zv).
-  // Nor at a [Signing] session (99zzm): nobody registers for one.
+  // Nor at a [Signing] session (99zzn): nobody registers for one.
   if (!args.confirmed && !session.isStandingEvent && !session.isSigning) {
     return {
       ok: false,
@@ -2695,7 +2698,7 @@ function findNearestSessionForProgram(program, location, wantedDateKey) {
       slotMinutes: map['Slot_Minutes'] === undefined ? 0 : (Number(row[map['Slot_Minutes']]) || 0),
       isAssistance: map['Personalized_Assistance'] !== undefined &&
         isAssistanceColumnValue(row[map['Personalized_Assistance']]),
-      // A [Signing] drop-in (99zzm): no walk-in question, like an always-open event.
+      // A [Signing] drop-in (99zzn): no walk-in question, like an always-open event.
       isSigning: map['No_Registration'] !== undefined &&
         isSigningSession(row[map['Clean_Title']], row[map['No_Registration']]),
       formId: String(row[map['Form_ID']] || '').trim(),

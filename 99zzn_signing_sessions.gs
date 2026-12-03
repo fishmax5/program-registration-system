@@ -1,5 +1,5 @@
 // =============================================================================
-// 99zzm — SIGNING SESSIONS: a drop-in date that belongs to a program
+// 99zzn — SIGNING SESSIONS: a drop-in date that belongs to a program
 // =============================================================================
 //
 // A [Personalized Assistance] program like Low Cost Wills books its clients by

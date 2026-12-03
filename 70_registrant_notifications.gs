@@ -352,7 +352,7 @@ function collectWeeklyEmailItems(sessionRows, registrantRows, weekKeys, todayKey
       time: weeklySessionTimeLabel_(row, sessMap, date),
       lunchOnly: isLunchOnlyEventId(eventId),
       notServing: weeklyLunchNotServing_(row, sessMap, date),
-      // A [Signing] drop-in (99zzm) is not a booking to remind anybody of.
+      // A [Signing] drop-in (99zzn) is not a booking to remind anybody of.
       signing: isSigningSession(row[sessMap['Clean_Title']], row[sessMap['No_Registration']]),
       isAssistance: isAssistanceColumnValue(row[sessMap['Personalized_Assistance']]),
       cancelled: sessMap['Status'] !== undefined && isCancelledSessionStatus(row[sessMap['Status']])
