@@ -353,7 +353,7 @@ function readCalendarFactsForReview() {
 
     events.forEach(ev => {
       if (ev.isAllDayEvent()) return;
-      const parsed = parseEventTitle(ev.getTitle());
+      const parsed = parseCalendarEventTitle(ev);
       if (!parsed || parsed.isTentative || !parsed.cleanTitle) return;
       const settings = resolveEventSettings(ev, parsed);
       const key = `${calendarId}|${parsed.cleanTitle}`;

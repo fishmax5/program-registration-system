@@ -163,7 +163,7 @@ function triageDeletedSessions(sessionRows, map, registrantsSheet) {
     readableCalendars.add(calendarId);
     events.forEach(ev => {
       if (ev.isAllDayEvent()) return;
-      const parsed = parseEventTitle(ev.getTitle());
+      const parsed = parseCalendarEventTitle(ev);
       if (!parsed) return;
       liveEventIds.add(computeEventId(calendarId, parsed.cleanTitle, formatDateKey(ev.getStartTime())));
     });

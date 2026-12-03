@@ -407,7 +407,7 @@ function rewriteEventRegistrationLinksInternal(registrySheet, showLinks) {
         if (ev.isAllDayEvent()) return;
         const startTime = ev.getStartTime();
         if (startTime < windowStart) return; // past — left as the record it is
-        const parsed = parseEventTitle(ev.getTitle());
+        const parsed = parseCalendarEventTitle(ev);
         if (!parsed) return;
 
         stats.scanned++;

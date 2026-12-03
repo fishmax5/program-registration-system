@@ -279,7 +279,7 @@ function findCalendarEventForSession(session) {
   const wanted = normalizeNameKey(session.title);
   for (const ev of events) {
     if (ev.isAllDayEvent()) continue;
-    const parsed = parseEventTitle(ev.getTitle());
+    const parsed = parseCalendarEventTitle(ev);
     if (parsed && normalizeNameKey(parsed.cleanTitle) === wanted) return ev;
   }
   return null;

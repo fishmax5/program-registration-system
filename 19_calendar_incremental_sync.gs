@@ -228,7 +228,7 @@ function applyCalendarDeltaToSheets(calendarId, changedEvents) {
     const evStart = getRawEventStart(ev);
     if (!evStart || evStart < start || evStart > end) return false;
     if (ev.status === 'cancelled') return true;
-    const parsed = parseEventTitle(ev.summary);
+    const parsed = parseEventTitle(ev.summary, ev.description);
     return !!parsed && !parsed.isTentative;
   });
 

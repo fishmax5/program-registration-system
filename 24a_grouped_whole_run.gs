@@ -126,7 +126,7 @@ function addGroupedRunsPastWindow_(parsedSessions, readEnd) {
       try {
         if (ev.isAllDayEvent()) return;
         if (ev.getStartTime() <= readEnd) return; // the window already read it
-        const parsed = parseEventTitle(ev.getTitle());
+        const parsed = parseCalendarEventTitle(ev);
         if (!parsed || parsed.isTentative || parsed.cleanTitle !== program.cleanTitle) return;
         const k = seenKey(program.calendarId, ev);
         if (seen.has(k)) return;

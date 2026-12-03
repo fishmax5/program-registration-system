@@ -219,13 +219,18 @@ function handleUnreachableGroupForm(registrySheet, group, newSessions, existingS
  */
 function buildEventGroups(parsedSessions, options) {
   const groups = {};
+  // A [Join]ed date takes its series' grouping before the keys are built (99zzo).
+  inheritJoinedGrouping_(parsedSessions);
 
   parsedSessions.forEach(({ event, parsed, calendarId, locationName }) => {
     const startTime = event.getStartTime();
     const monthLabel = getMonthLabel(startTime);
     const typeTag = parsed.isFixed ? EVENT_TYPES.GROUPED : EVENT_TYPES.REGULAR;
 
-    const scope = parsed.isShared ? SHARED_LOCATION_SCOPE : calendarId;
+    // [Join: Title @ Building] groups the event with THAT building's program;
+    // its session keeps its own calendarId, so its Event_ID stays its own (99zzo).
+    const groupCalendarId = parsed.joinCalendarId || calendarId;
+    const scope = parsed.isShared ? SHARED_LOCATION_SCOPE : groupCalendarId;
     const span = parsed.isFixed ? 'FIXED' : monthLabel;
     const key = `${scope}::${parsed.cleanTitle}::${span}`;
 
@@ -236,7 +241,7 @@ function buildEventGroups(parsedSessions, options) {
         isShared: !!parsed.isShared,
         // The one calendar a non-shared group belongs to. A shared group has
         // no single one — its rows take their Calendar_Source per session.
-        calendarId: parsed.isShared ? null : calendarId,
+        calendarId: parsed.isShared ? null : groupCalendarId,
         cleanTitle: parsed.cleanTitle,
         capacity: parsed.capacity,
         isFixed: parsed.isFixed,

@@ -608,7 +608,7 @@ function planEventLinkDrift(registrySheet) {
       if (ev.isAllDayEvent()) return;
       const startTime = ev.getStartTime();
       if (startTime < windowStart) return;
-      const parsed = parseEventTitle(ev.getTitle());
+      const parsed = parseCalendarEventTitle(ev);
       if (!parsed) return;
       const dateKey = formatDateKey(startTime);
       const session = sessionByEventId[computeEventId(calendarId, parsed.cleanTitle, dateKey)];

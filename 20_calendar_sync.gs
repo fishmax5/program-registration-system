@@ -63,6 +63,8 @@ const BRACKET_GROUP_REGEX = /\[([^\]]*)\]/g;
  * but "Cap: 12" must go before a bare number could confuse anything).
  */
 defineLazyGlobal_('RECOGNIZED_TAG_PATTERNS', () => ([
+  // First: "[Join: Book Club]" is wholly a tag, title and all (99zzo).
+  JOIN_WORDS_REGEX,
   /Cap:\s*\d+/i,
   /Max\s*Per\s*Month:\s*\d+/i,
   /Slots?:\s*\d+/i,
@@ -211,6 +213,9 @@ function parseSettingsBrackets(text) {
     // is neither a tag nor a note anybody typed, so it is skipped without the
     // log line below, which would otherwise print for every labelled event.
     if (isSeriesWeekLabelBracket(rawContent)) continue;
+    // "[Join: Book Club]" names a program; its title must not be read for
+    // tags ("Club" would make this a club). parseJoinBracket() (99zzo) reads it.
+    if (JOIN_BRACKET_REGEX.test(normalizeBracketContent(rawContent))) continue;
     // A BRACKET IS EITHER ALL TAGS OR ALL PROSE — see isTagOnlyBracket(). Staff
     // are told to put clarifying notes in the description, and a note that
     // happens to contain one of these words ("[Film Club selection:
@@ -305,7 +310,7 @@ function parseSettingsBrackets(text) {
  * ID is IDENTICAL before and after it is confirmed. Un-asterisking is
  * therefore just "a new event appears," with no ID churn.
  */
-function parseEventTitle(title) {
+function parseEventTitle(title, description) {
   let raw = String(title || '').trim();
   if (!raw) return null;
 
@@ -351,10 +356,18 @@ function parseEventTitle(title) {
   // An event already TITLED "… Signing" needs no tag to keep its rows: the
   // same canonical spelling comes back either way.
   const isSigning = !!legacy.isSigning;
-  const cleanTitle = canonicalEventTitle_(isSigning ? signingSessionTitle(typedTitle) : typedTitle);
+  // [Join: Title (@ Building)] in the title, else the description (99zzo):
+  // file this event under that program instead of under its own title.
+  const join = parseJoinBracket(raw) || parseJoinBracket(description);
+  const ownTitle = join ? join.title : typedTitle;
+  const cleanTitle = canonicalEventTitle_(isSigning ? signingSessionTitle(ownTitle) : ownTitle);
 
   return {
     cleanTitle,
+    joinTitle: join ? join.title : '',
+    joinCalendarId: join ? join.calendarId : null,
+    joinExplicitRegular: !!join &&
+      parseSettingsBrackets(description).explicitGrouping === EVENT_TYPES.REGULAR,
     isSigning,
     signingParentTitle: isSigning ? typedTitle : '',
     isTentative,

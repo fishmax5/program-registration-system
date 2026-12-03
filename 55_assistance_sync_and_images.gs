@@ -345,7 +345,7 @@ function summarizeAssistanceOnCalendar() {
     if (!events) { unreadable.push(locationName); return; }
     events.forEach(ev => {
       if (ev.isAllDayEvent()) return;
-      const parsed = parseEventTitle(ev.getTitle());
+      const parsed = parseCalendarEventTitle(ev);
       if (!parsed || parsed.isTentative) return;
       const settings = resolveEventSettings(ev, parsed);
       const key = `${parsed.cleanTitle}\u0000${locationName}`;

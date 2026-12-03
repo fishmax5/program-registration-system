@@ -1279,7 +1279,7 @@ function stampTypeTagOnCalendar(title, calendarId, newTag) {
     if (!events) return;
     events.forEach(ev => {
       if (ev.isAllDayEvent()) return;
-      const parsed = parseEventTitle(ev.getTitle());
+      const parsed = parseCalendarEventTitle(ev);
       if (!parsed || parsed.cleanTitle !== title) return;
 
       const existing = ev.getDescription() || '';
@@ -1358,7 +1358,7 @@ function stampProgramFlagOnCalendar(title, calendarId, flag, on) {
     if (!events) return;
     events.forEach(ev => {
       if (ev.isAllDayEvent()) return;
-      const parsed = parseEventTitle(ev.getTitle());
+      const parsed = parseCalendarEventTitle(ev);
       if (!parsed || parsed.cleanTitle !== title) return;
 
       const existing = ev.getDescription() || '';
@@ -1437,7 +1437,7 @@ function stampSessionFlagOnCalendarEvent(title, calendarId, dateKey, flag, on) {
   const wanted = normalizeNameKey(title);
   const matches = events.filter(ev => {
     if (ev.isAllDayEvent()) return false;
-    const parsed = parseEventTitle(ev.getTitle());
+    const parsed = parseCalendarEventTitle(ev);
     return !!parsed && normalizeNameKey(parsed.cleanTitle) === wanted;
   });
   if (matches.length === 0) {
@@ -1791,7 +1791,7 @@ function findProgramEventsAcrossCalendars(title) {
     }
     events.forEach(ev => {
       if (ev.isAllDayEvent()) return;
-      const parsed = parseEventTitle(ev.getTitle());
+      const parsed = parseCalendarEventTitle(ev);
       if (!parsed || parsed.cleanTitle.toLowerCase() !== wanted) return;
 
       const isTagged = parseSettingsBrackets(ev.getDescription() || '').isShared || parsed.legacyIsShared;

@@ -153,7 +153,7 @@ function readTagsFromDescription(description) {
  * inspecting twelve events costs one read of the tab rather than twelve.
  */
 function inspectOneEventTags(ev, calendarId, locationName, dashboardRows, map) {
-  const parsed = parseEventTitle(ev.getTitle());
+  const parsed = parseCalendarEventTitle(ev);
   const description = ev.getDescription() || '';
   const read = readTagsFromDescription(description);
   const settings = parsed ? resolveEventSettings(ev, parsed) : null;
@@ -252,7 +252,7 @@ function inspectCalendarEventTags(query, dateHint) {
     events.forEach(ev => {
       if (ev.isAllDayEvent()) return;
       const title = String(ev.getTitle() || '');
-      const parsed = parseEventTitle(title);
+      const parsed = parseEventTitle(title, ev.getDescription ? ev.getDescription() : "");
       const haystack = `${title} ${parsed ? parsed.cleanTitle : ''}`.toLowerCase();
       if (haystack.indexOf(wanted) === -1) return;
       if (dateHint && formatDateKey(ev.getStartTime()) !== dateHint) return;
@@ -869,7 +869,7 @@ function buildGroupsForWindow(eventsByCalendar, options) {
     events
       .filter(ev => !ev.isAllDayEvent())
       .forEach(ev => {
-        const parsed = parseEventTitle(ev.getTitle());
+        const parsed = parseCalendarEventTitle(ev);
         if (!parsed) return;
         // Tentative events are skipped WHOLESALE — no form, no registry
         // row — until the leading "*" (or "No") comes off. Because

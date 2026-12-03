@@ -372,7 +372,7 @@ function addSeriesDatesBeyondWindow_(programs, knownThrough) {
       events.forEach(ev => {
         try {
           if (ev.isAllDayEvent && ev.isAllDayEvent()) return;
-          const parsed = parseEventTitle(String(ev.getTitle() || ''));
+          const parsed = parseCalendarEventTitle(ev);
           if (!parsed || parsed.isTentative) return;
           if (seriesWeekProgramKey(program.calendarId, parsed.cleanTitle) !== key) return;
           program.dates[formatDateKey(ev.getStartTime())] = true;
@@ -412,7 +412,7 @@ function applySeriesWeekLabels(options) {
         try {
           if (ev.isAllDayEvent && ev.isAllDayEvent()) return;
           const raw = String(ev.getTitle() || '');
-          const parsed = parseEventTitle(raw);
+          const parsed = parseEventTitle(raw, ev.getDescription ? ev.getDescription() : "");
           if (!parsed || parsed.isTentative) return;
           const key = seriesWeekProgramKey(calendarId, parsed.cleanTitle);
           if (!key) return;

@@ -119,7 +119,7 @@ function readAssistanceCalendarFacts() {
     if (!events) { unreadable.push(locationName); return; }
     events.forEach(ev => {
       if (ev.isAllDayEvent()) return;
-      const parsed = parseEventTitle(ev.getTitle());
+      const parsed = parseCalendarEventTitle(ev);
       // A tentative "*" event is not something to review a form against - see
       // findCollapsibleTimeBlocks(), which refuses to merge them for the same
       // reason.

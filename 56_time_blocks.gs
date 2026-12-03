@@ -98,7 +98,7 @@ function findCollapsibleTimeBlocks(options) {
     const byDayAndTitle = {};
     events.forEach(ev => {
       if (ev.isAllDayEvent()) return;
-      const parsed = parseEventTitle(ev.getTitle());
+      const parsed = parseCalendarEventTitle(ev);
       // A TENTATIVE EVENT IS NOT PART OF ANYTHING YET — the asterisk means
       // "not confirmed", the sync skips it entirely, and merging one into a
       // run would confirm it on somebody's behalf.

@@ -164,7 +164,7 @@ function collectLiveTitlesByCalendar(eventsByCalendar) {
     const titles = new Set();
     events.forEach(ev => {
       if (ev.isAllDayEvent()) return;
-      const parsed = parseEventTitle(ev.getTitle());
+      const parsed = parseCalendarEventTitle(ev);
       if (parsed) titles.add(normalizeNameKey(parsed.cleanTitle));
     });
     live[calendarId] = titles;
