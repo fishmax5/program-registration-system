@@ -190,6 +190,7 @@ function menu_rebuildQuickMarkListsNow() { recordMenuUsage_('rebuildQuickMarkLis
 function menu_refreshLunchSignUpForms() { recordMenuUsage_('refreshLunchSignUpForms'); return refreshLunchSignUpForms(); }
 function menu_refreshMyPermissions() { recordMenuUsage_('refreshMyPermissions'); return refreshMyPermissions(); }
 function menu_refreshMetricsTabNow() { recordMenuUsage_('refreshMetricsTabNow'); return refreshMetricsTabNow(); }
+function menu_refreshMetricsFileNow() { recordMenuUsage_('refreshMetricsFileNow'); return refreshMetricsFileNow(); }
 function menu_refreshProgramLeaderSheetsNow() { recordMenuUsage_('refreshProgramLeaderSheetsNow'); return refreshProgramLeaderSheetsNow(); }
 function menu_releaseMyTriggers() { recordMenuUsage_('releaseMyTriggers'); return releaseMyTriggers(); }
 function menu_hideAllCalendarGuestLists() { recordMenuUsage_('hideAllCalendarGuestLists'); return hideAllCalendarGuestLists(); }

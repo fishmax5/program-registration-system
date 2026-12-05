@@ -497,6 +497,9 @@ function buildCoordinatorMenu_(ui, title, role) {
       // the other order — somebody looking at the year-over-year block today
       // and wanting the month running counted in.
       .addItem('\ud83d\udcc8 Update Metrics Now', menuFn_('refreshMetricsTabNow'))
+      // The separate NHSC Metrics file rewrites itself at 2am (99zzo). This
+      // makes it the first time and says where it is, or catches it up now.
+      .addItem('\ud83d\udcca Update the NHSC Metrics File Now', menuFn_('refreshMetricsFileNow'))
       // A copy of the registrants tab in Drive, right now, for somebody about
       // to do something they are not sure about. The nightly one runs at 3am
       // on its own; this is the other order. See 99b.
@@ -865,6 +868,13 @@ function writeTriggers(force, takingOwnership) {
   removed += resetTriggersForHandler('captureMonthlyMetricsTrigger', () =>
     ScriptApp.newTrigger('captureMonthlyMetricsTrigger')
       .timeBased().onMonthDay(2).atHour(4).create());
+  // THE NHSC METRICS FILE, rewritten nightly at 2am (99zzo): a separate
+  // spreadsheet, one header row per tab, for people and for Looker Studio.
+  // Only reads the workbook. Before the 3am checkpoint, after the evening's
+  // desk marks are in.
+  removed += resetTriggersForHandler(METRICS_FILE_HANDLER, () =>
+    ScriptApp.newTrigger(METRICS_FILE_HANDLER)
+      .timeBased().everyDays(1).atHour(METRICS_FILE_HOUR).create());
   // ONE EMAIL A DAY FOR THE OFFICE, at OFFICE_DIGEST_HOUR. Everything the
   // workbook would have mailed the office is spooled as it happens and sent
   // here in one message covering YESTERDAY — a closed day, so an entry written
@@ -917,7 +927,7 @@ function writeTriggers(force, takingOwnership) {
 
   const message = removed > 0
     ? `Triggers rebuilt ✅ (cleared ${removed} duplicate/stale one(s) under this account — see the log if more keep appearing)`
-    : `All triggers verified — 1 daily calendar sync, 1 hourly (imports every ${REGISTRATION_SYNC_EVERY_HOURS} hours), 1 monthly metrics, 1 check-in flush, ` +
+    : `All triggers verified — 1 daily calendar sync, 1 hourly (imports every ${REGISTRATION_SYNC_EVERY_HOURS} hours), 1 monthly metrics, 1 nightly Metrics file, 1 check-in flush, ` +
       `${calendarResult.created} calendar-edit ✅`;
   toastIfPossible(message); // also called from a trigger run, where there's no UI
   log(`writeTriggers complete: ${message}`);
