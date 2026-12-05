@@ -432,6 +432,174 @@ function applyTitleMatchNotes(sheet, headers, rows, notes) {
 
 // --- the tab ----------------------------------------------------------------
 
+// --- DESCRIPTION MATCHING: a leader the calendar already names ----------------
+
+/**
+ * THE GAP THIS FILLS (Dec 2026). A leader row is keyed on the program's exact
+ * title and building, so a class that moves building, is renamed, or starts a
+ * new series ("Monday T'ai Chi (Winter)") arrives with NO row — and its leader
+ * silently drops off its roster and its emails. That is how Rosie Pressman
+ * missed the 2027 T'ai Chi sessions at Ashbridge.
+ *
+ * But the calendar usually says who leads it already: "Instructor: Rosie
+ * Pressman", "w/ Heather Turner". A leader who is on this tab is ADDED to an
+ * upcoming program whose calendar description names them in that way.
+ *
+ * WHY THIS ONE IS TICKED WHEN A TITLE MATCH IS NOT. A Title_Match phrase is a
+ * guess about which titles somebody leads; this is the event saying so, about
+ * a person who has already given this tab their address. So the new row
+ * carries that leader's own choice: the tick is on only if they have it on for
+ * at least one other program, with the timing they use most. A leader who has
+ * never asked for mail is added with mail off.
+ *
+ * WHAT COUNTS AS NAMING. The leader's whole name (two words at least — a first
+ * name alone is too common to trust), as whole words, in an UPCOMING session's
+ * description or title, in the same line or sentence as a word that says they lead it
+ * and before the name: instructor, teacher, led by, with, w/, presented by,
+ * hosted by, speaker, coach, counselor... "Rosie Pressman is away this week" names
+ * her without saying she leads it, and adds nothing.
+ *
+ * REFUSING ONE. Any existing row for the same leader and program — whatever
+ * it says — is an answer, so this never adds a second. To keep somebody off a
+ * program the calendar names them on, leave their row and clear its Email (and
+ * the tick). Deleting the row brings it back on the next sync, and the
+ * Staff_Notes stamp on every added row says so.
+ *
+ * A RUNAWAY GUARD. More than LEADER_TITLE_MATCH_MAX_PROGRAMS new programs for
+ * one leader in one sync is reported, not applied: that is a template pasted
+ * into every event, not a teaching schedule.
+ */
+const LEADER_DESCRIPTION_NOTE_PREFIX = 'Added from the calendar: ';
+
+/** Words that, before a name in the same line, say that person leads the session. */
+const LEADER_DESCRIPTION_CUE =
+  /(?:^|[^a-z])(?:instructors?|teachers?|taught by|led by|leaders?|facilitators?|facilitated by|presented by|presenters?|hosted by|hosts?|speakers?|coach(?:ed by)?|counselors?|with|w\s*\/)(?=$|[^a-z])/i;
+
+/** A name as a whole-word, case- and spacing-blind pattern. Apostrophes fold to '. */
+function leaderNamePattern_(name) {
+  const words = normalizeNameKey(String(name || '').replace(/[‘’]/g, "'")).split(' ')
+    .filter(word => word !== '');
+  if (words.length < 2) return null;
+  const body = words.map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+  return new RegExp(`(^|[^a-z'])${body}(?=$|[^a-z])`, 'i');
+}
+
+/** True when `description` names the leader after a leading-cue word in the same line or sentence. */
+function descriptionNamesLeader_(description, pattern) {
+  const text = String(description || '').replace(/[‘’]/g, "'");
+  return text.split(/[\r\n]+|[.!?](?:\s+|$)/).some(segment => {
+    const found = pattern.exec(segment);
+    if (!found) return false;
+    const before = segment.slice(0, found.index + found[1].length);
+    return LEADER_DESCRIPTION_CUE.test(before);
+  });
+}
+
+/**
+ * { programKey: { title, location, descriptions } } for the sessions dated
+ * today or later. Upcoming only: a description from a class that ended in
+ * March says who led it THEN, which is no reason to add a row today.
+ */
+function upcomingProgramDescriptions(sessionRows, todayKey) {
+  const map = getIndexMap(HEADERS.All_Program_Sessions);
+  const programs = {};
+  (sessionRows || []).forEach(row => {
+    const title = String(row[map['Clean_Title']] || '').trim();
+    const location = String(row[map['Location']] || '').trim();
+    const description = String(row[map['Event_Description']] || '').trim();
+    const date = coerceDate(row[map['Event_Date']]);
+    if (!title || !location || !date) return;
+    if (formatDateKey(date) < todayKey) return;
+    const key = leaderProgramKey(title, location);
+    // The title is read too: "Computer Tech Support with Kathy Williams"
+    // names its leader as plainly as any description does.
+    if (!programs[key]) programs[key] = { title, location, descriptions: [title] };
+    if (description && programs[key].descriptions.indexOf(description) === -1) {
+      programs[key].descriptions.push(description);
+    }
+  });
+  return programs;
+}
+
+/**
+ * The matcher. Pure, like proposeProgramLeaderRowsFromTitles(): the tab's rows
+ * and upcomingProgramDescriptions() in, { rows, reports } out.
+ */
+function proposeProgramLeaderRowsFromDescriptions(rows, map, programs) {
+  const headers = HEADERS.Program_Leaders;
+  const leaders = {};
+  const order = [];
+  const existing = {};
+
+  rows.forEach(row => {
+    const name = String(row[map['Leader_Name']] || '').trim();
+    const nameKey = normalizeNameKey(name);
+    if (!nameKey) return;
+    if (!leaders[nameKey]) {
+      leaders[nameKey] = { name, email: '', timings: [], ticked: false, pattern: leaderNamePattern_(name) };
+      order.push(nameKey);
+    }
+    const leader = leaders[nameKey];
+    const email = String(row[map['Email']] || '').trim();
+    if (!leader.email && parseLeaderEmailList(email).length > 0) leader.email = email;
+    if (isTruthyCheckbox(row[map['Notify_Roster_Changes']])) {
+      leader.ticked = true;
+      const timing = String(row[map['Notify_Timing']] || '').trim();
+      if (timing) leader.timings.push(timing);
+    }
+    const title = String(row[map['Program']] || '').trim();
+    const location = String(row[map['Location']] || '').trim();
+    if (title && location) existing[`${nameKey}#${leaderProgramKey(title, location)}`] = true;
+  });
+
+  const keys = Object.keys(programs).sort();
+  const proposed = [];
+  const reports = [];
+  order.forEach(nameKey => {
+    const leader = leaders[nameKey];
+    if (!leader.pattern || !leader.email) return;
+    const hits = keys.filter(key => !existing[`${nameKey}#${key}`] &&
+      programs[key].descriptions.some(text => descriptionNamesLeader_(text, leader.pattern)));
+    if (hits.length === 0) return;
+    if (hits.length > LEADER_TITLE_MATCH_MAX_PROGRAMS) {
+      reports.push(`${leader.name} is named in the calendar descriptions of ${hits.length} programs with no ` +
+        `row for them — more than ${LEADER_TITLE_MATCH_MAX_PROGRAMS}, so none was added. Add their rows by hand.`);
+      return;
+    }
+    const timing = mostCommonString_(leader.timings);
+    hits.forEach(key => {
+      const row = new Array(headers.length).fill('');
+      row[map['Leader_Name']] = leader.name;
+      row[map['Email']] = leader.email;
+      row[map['Program']] = programs[key].title;
+      row[map['Location']] = programs[key].location;
+      row[map['Title_Match']] = '';
+      row[map['Notify_Roster_Changes']] = leader.ticked;
+      row[map['Notify_Timing']] = leader.ticked ? timing : '';
+      row[map['Staff_Notes']] = `${LEADER_DESCRIPTION_NOTE_PREFIX}the calendar description names ` +
+        `${leader.name}. To keep them off this program, clear Email here (deleting the row brings it back next sync).`;
+      proposed.push(row);
+      reports.push(`${leader.name} was added to ${programs[key].title} (${programs[key].location}) because ` +
+        `its calendar description names them` +
+        (leader.ticked ? `, with roster emails on (${timing || 'default timing'}), as on their other programs.`
+          : `. Roster emails are off, as on their other programs.`));
+    });
+  });
+  return { rows: proposed, reports: reports };
+}
+
+/** The value that appears most often; the earliest wins a tie. '' for an empty list. */
+function mostCommonString_(values) {
+  let best = '';
+  let bestCount = 0;
+  const counts = {};
+  values.forEach(value => {
+    counts[value] = (counts[value] || 0) + 1;
+    if (counts[value] > bestCount) { best = value; bestCount = counts[value]; }
+  });
+  return best;
+}
+
 function programLeadersTabOptions() {
   return {
     banner: '👩‍🏫 Program Leaders',
@@ -440,7 +608,9 @@ function programLeadersTabOptions() {
       'of days before each date, or a fixed weekday before each date. One row per leader per program — a leader with three classes has ' +
       'three rows. Title_Match is optional: comma-separated phrases ("yoga, chair yoga") meaning ' +
       '"a program whose title contains this is mine" — a program nobody has typed a row for gets ' +
-      'one proposed here, with the email tick left off until you turn it on. Sheet_Link and ' +
+      'one proposed here, with the email tick left off until you turn it on. A leader whose name ' +
+      'an upcoming event\'s calendar description gives ("Instructor: …", "w/ …") is added to that ' +
+      'program with the same email choice as their other rows; clear Email on that row to undo it. Sheet_Link and ' +
       'Last_Notified fill in by themselves.',
     staffColumns: PROGRAM_LEADERS_STAFF_COLUMNS,
     dateColumns: [],
@@ -452,11 +622,13 @@ function programLeadersTabOptions() {
  * Rebuilds the tab: the staff's rows exactly as they typed them, with the two
  * derived columns brought up to date and the dropdowns re-applied.
  *
- * NEVER ADDS OR DROPS A ROW. A program with no leader row is not a problem
- * this tab can solve by inventing one — there is nobody to put in it — and a
- * row naming a program that has stopped running is still the record of who
- * used to lead it. Rows that match nothing get a note on the cell rather than
- * being removed; see the unmatched handling below.
+ * NEVER DROPS A ROW, AND ADDS ONLY TWO KINDS. A row naming a program that has
+ * stopped running is still the record of who used to lead it. Rows that match
+ * nothing get a note on the cell rather than being removed; see the unmatched
+ * handling below. The only rows it adds are for a leader already on this tab:
+ * one the calendar description names (DESCRIPTION MATCHING) and one a
+ * Title_Match phrase proposes (TITLE MATCHING) — never a person it was not
+ * given.
  *
  * Called from refreshMemoryTabs(), BEFORE refreshProgramSettings(), which is
  * load-bearing on a workbook that has not migrated yet: the migration reads
@@ -478,7 +650,10 @@ function refreshProgramLeadersTab(ss, sessionRows) {
     return;
   }
 
-  const known = knownProgramKeys(ss, sessionRows);
+  // Read once for both the vocabulary and the descriptions matched below.
+  const sessions = sessionRows ||
+    getSectionedRows(getOrCreateSheet(ss, SHEET_NAMES.PROGRAM_DASHBOARD), HEADERS.All_Program_Sessions, 'Event_ID');
+  const known = knownProgramKeys(ss, sessions);
   const registry = getProgramLeaderSheetRegistry();
   const notifiedAt = readProgramLeaderNotifyState().programs || {};
 
@@ -506,6 +681,15 @@ function refreshProgramLeadersTab(ss, sessionRows) {
       ? Utilities.formatDate(new Date(state.at), Session.getScriptTimeZone(), "d MMM 'at' h:mm a")
       : '';
   });
+
+  // A leader the calendar description names on an upcoming program they have
+  // no row for — FIRST, because a row it adds answers that program, and a
+  // Title_Match guess must not be proposed beside the calendar's own answer.
+  // See DESCRIPTION MATCHING above for why these carry the leader's own tick.
+  const named = proposeProgramLeaderRowsFromDescriptions(rows, map,
+    upcomingProgramDescriptions(sessions, formatDateKey(new Date())));
+  if (named.rows.length > 0) rows = rows.concat(named.rows);
+  named.reports.forEach(line => noteForAdmin('Program leaders added from the calendar', line));
 
   // A program nobody has typed a row for, matched to a leader by their
   // Title_Match phrases. Written, never acted on — see the TITLE MATCHING
@@ -550,6 +734,7 @@ function refreshProgramLeadersTab(ss, sessionRows) {
   });
 
   log(`Program_Leaders refreshed: ${rows.length} row(s)` +
+    (named.rows.length > 0 ? `, ${named.rows.length} added from calendar descriptions` : '') +
     (matched.rows.length > 0 ? `, ${matched.rows.length} proposed from Title_Match phrases` : '') +
     (unmatched > 0 ? `, ${unmatched} naming a program this workbook does not know` : '') + '.');
 }
