@@ -246,6 +246,9 @@ function buildCheckInHtml(preloadedIndex, options) {
   // truth, and a list that has been edited in place for twenty minutes is a
   // list that has quietly drifted from it.
   var ROWS = [];
+  // Who leads the open session (99zzp), from Program_Leaders. Named over the
+  // list; their own row is tagged and is not counted as checked in.
+  var LEADERS = [];
   var busy = false;
   var pin = '';
 
@@ -514,6 +517,7 @@ function buildCheckInHtml(preloadedIndex, options) {
       setBusy(false);
       if (!res || !res.ok) return handle(res);
       ROWS = res.rows || [];
+      LEADERS = res.leaders || [];
       document.getElementById('search').classList.toggle('hide', ROWS.length < 12);
       showProblems(res.problems || []);
       hideStatus();
@@ -554,13 +558,20 @@ function buildCheckInHtml(preloadedIndex, options) {
     // as a headcount.
     var total = 0, here = 0;
     ROWS.forEach(function (r) {
+      // A LEADER IS NOT ATTENDING THEIR OWN CLASS (MontCo's rule), so their
+      // row is not a head in this count. Their guests still are.
+      if (r.leader) {
+        total += (r.guests || []).length;
+        (r.guests || []).forEach(function (g) { if (g.attended) here++; });
+        return;
+      }
       total += 1 + (r.guests || []).length;
       if (r.attended) here++;
       (r.guests || []).forEach(function (g) { if (g.attended) here++; });
     });
-    document.getElementById('counts').textContent = total
-      ? here + ' of ' + total + ' checked in'
-      : '';
+    var countText = total ? here + ' of ' + total + ' checked in' : '';
+    if (LEADERS.length) countText = (countText ? countText + ' - ' : '') + 'Led by ' + LEADERS.join(' & ');
+    document.getElementById('counts').textContent = countText;
 
     if (!shown.length) {
       empty.textContent = ROWS.length
@@ -646,6 +657,7 @@ function buildCheckInHtml(preloadedIndex, options) {
 
   function subtitle(r) {
     var bits = [];
+    if (r.leader) bits.push('Leader - not counted as attending');
     // Whose guest an ORPHAN guest is — one whose member is not on this list at
     // all (see nestCheckInGuests()). Without it the row reads as a stranger.
     if (r.guestOf) bits.push('guest of ' + escapeHtml(r.guestOf));

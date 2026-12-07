@@ -1192,9 +1192,9 @@ defineLazyGlobal_('HEADERS', () => ({
 }));
 
 /**
- * Volunteer_Hours is entirely staff-authored — nothing in this workbook
- * derives a volunteer visit, because nothing in this workbook is told about
- * one. Entry_ID is the exception and it is hidden.
+ * Volunteer_Hours is staff-owned: every column is editable, including the rows
+ * the sign-in tablet and the daily leader-hours step add (99zzp), which are
+ * ordinary rows once written. Entry_ID is the exception and it is hidden.
  */
 const VOLUNTEER_HOURS_STAFF_COLUMNS = [
   'Date', 'Name', 'Role', 'Program', 'Location',

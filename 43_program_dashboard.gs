@@ -326,9 +326,15 @@ function scanRegistrants(registrantsSheet, registrantRows) {
   const headers = HEADERS.All_Registrants;
   const rows = registrantRows || getSectionedRows(registrantsSheet, headers, 'Event_ID');
   const map = getIndexMap(headers);
+  // A LEADER IS NOT ATTENDING THEIR OWN CLASS (MontCo's rule, 99zzp). A row of
+  // theirs on a program they lead on Program_Leaders is left out of every count
+  // here — registrations, attendance and participants alike — so the show rate
+  // keeps one population. Their hours go to Volunteer_Hours instead.
+  const isLeaderRow = programLeaderRowTester();
   rows.forEach(row => {
     const eventId = row[map['Event_ID']];
     if (!eventId) return;
+    if (isLeaderRow(row, map)) return;
     const status = row[map['Program_Status']];
     const name = row[map['Name']];
 
