@@ -284,6 +284,15 @@ const REGISTRATION_SYNC_TAIL_STEPS = [
     run: ctx => sendWeeklyRegistrantEmails(ctx.sessionRows(), ctx.reusableRows())
   },
   {
+    // ONCE A DAY. Logs an hours row on Volunteer_Hours for each class a
+    // confirmed Program_Leaders leader led in the past week, from the
+    // session's own start and end — see 99zzp. Writes only that tab, and
+    // never the same class twice (a row staff deleted stays deleted).
+    id: 'leader_hours',
+    label: "logging class leaders' volunteer hours",
+    run: ctx => { logProgramLeaderHours(ctx.sessionRows()); return undefined; }
+  },
+  {
     // READ-ONLY, and cheap (one session-table read the run already holds).
     // Files each NEW double-booked room for the office's 10am digest, once per
     // conflict per day — see 99zw. Warns only; nothing here blocks anything.

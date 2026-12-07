@@ -786,9 +786,13 @@ function checkInRoster(payload) {
     // actually looking — a queued write fails after the volunteer has walked
     // away, so this is the only place the failure can be said out loud.
     const problems = readCheckInProblems();
+    // WHO LEADS THIS CLASS (99zzp): named above the list, and their own row,
+    // if they are on it, tagged and left out of the checked-in count.
+    const leaders = markCheckInRosterLeaders(location, session, rows);
     return {
       ok: true,
       rows,
+      leaders,
       problems: problems.map(problem => problem.message),
       // What the page shows in its freshness line: a stored list carries the
       // time it was built, a live one is by definition current.

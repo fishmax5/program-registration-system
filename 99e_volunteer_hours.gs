@@ -35,10 +35,13 @@
 // a stale typed number: the times are the evidence and the number is the
 // summary. See volunteerVisitHours() for the one case that is refused.
 //
-// NOTHING HERE IS DERIVED FROM ANYTHING ELSE, which is the property that makes
-// the tab safe to delete and safe to hand-edit: no sync writes it, no render
-// rebuilds it, and the only code that adds a row is somebody pressing a
-// button. `refreshVolunteerHoursTab()` re-draws what is already there.
+// NOTHING HERE IS REBUILT FROM ANYTHING ELSE, which is the property that makes
+// the tab safe to hand-edit: no render recomputes it, and a row once written
+// is an ordinary row staff can change or delete. Rows are ADDED by somebody
+// pressing a button — the dialog, the volunteer's own page (99f), the sign-in
+// tablet's "I'm here to volunteer" (99zzp) — and by one daily step that logs
+// class leaders' hours from Program_Leaders (99zzp), which never re-adds a row
+// somebody deleted. `refreshVolunteerHoursTab()` re-draws what is already there.
 // ============================================================================
 
 /** What a volunteer was doing. Open, not restricted — see the validation below. */
@@ -274,8 +277,9 @@ function writeVolunteerHoursTab(rows) {
       `(Location "${VOLUNTEER_OFF_SITE_LOCATION}") leaves the times blank and types the Hours instead.\n\n` +
       'Program is for a volunteer attached to one — a class they lead, or the people they telephone ' +
       'about it. Leave it blank for the front desk, the kitchen and the office.\n\n' +
-      'Nothing in this workbook writes to this tab on its own: it is yours, and it is what the ' +
-      'annual volunteer report is counted from.',
+      'Rows also arrive from the sign-in tablet ("I\'m here to volunteer") and, once a day, for class ' +
+      'leaders listed on Program_Leaders. Every row is yours to correct or delete, and a deleted ' +
+      'leader row is not added again. This tab is what the annual volunteer report is counted from.',
     staffColumns: VOLUNTEER_HOURS_STAFF_COLUMNS,
     dateColumns: ['Date', 'Logged_On']
   });

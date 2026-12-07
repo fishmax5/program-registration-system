@@ -213,6 +213,15 @@ function buildDoorAppHtml(options) {
   .guestrow { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
   .guestrow input { flex: 1; }
   .guestrow button { flex: 0 0 auto; min-height: 48px; }
+  /* THE VOLUNTEER SCREEN (99zzp): the hour choices sit in one row of thumb-sized
+     buttons, and the names a volunteer might be are offered under the box. */
+  .hours { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; }
+  .hours button { flex: 1 0 64px; min-height: 56px; font-size: 20px; border-radius: 10px;
+    border: 2px solid #9AA0A6; background: #fff; color: #111; cursor: pointer; }
+  .hours button.on { border-color: #1A73E8; background: #F1F7FE; font-weight: 700; }
+  .volmatches { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 4px; }
+  .volmatches button { min-height: 48px; font-size: 18px; padding: 8px 14px; border-radius: 999px;
+    border: 1px solid #1A73E8; background: #fff; color: #174EA6; cursor: pointer; }
   button.card.pick { border-color: #1A73E8; border-width: 2px; background: #F1F7FE; }
 
   /* THE MEMBERSHIP NOTE — said before the question, so nobody answers "not
@@ -468,6 +477,9 @@ function buildDoorAppHtml(options) {
   var TICKED = {};
   var DOOR_GROUP_MAX = 9;   // head + the server's DOOR_PARTY_MAX (8) companions
   var GROUP = null;
+  // THE VOLUNTEER SCREEN'S OWN STATE (99zzp): what the server said (data), and
+  // the answers so far. One volunteer's visit, so cleared with everything else.
+  var VOL = null;
   var busy = false;
   var pin = '';
   var DAY_TIMEOUT_MS = 15000;  // google.script.run has no timeout of its own
@@ -597,6 +609,7 @@ function buildDoorAppHtml(options) {
     RECURRING = 'none'; MEMBER = '';
     WALKIN = { name: '', email: '', phone: '', guests: [] };
     TICKED = {}; GROUP = null;
+    VOL = null;
   }
 
   // ---------------------------------------------------------------- the day
@@ -687,6 +700,7 @@ function buildDoorAppHtml(options) {
     if (STEP === 'person') return drawPerson(main);
     if (STEP === 'group') return drawGroup(main);
     if (STEP === 'walkin') return drawWalkIn(main);
+    if (STEP === 'volunteer') return drawVolunteer(main);
     drawNames(main);
   }
 
@@ -842,6 +856,20 @@ function buildDoorAppHtml(options) {
       draw();
       window.scrollTo(0, 0);
     }));
+    // VOLUNTEERS HAVE THEIR OWN DOOR (99zzp). Signing in for a program counts
+    // somebody as ATTENDING it, and a volunteer is working, not attending — so
+    // they log their hours here instead, and nothing lands on the roster. Only
+    // on today's list: hours are a record of a day that is happening.
+    if (DAY.dateKey === OPTS.todayKey) {
+      main.appendChild(button('plain', "I'm here to volunteer", function () {
+        HERE_FOR = {};
+        VOL = null;
+        hideStatus();
+        STEP = 'volunteer';
+        draw();
+        window.scrollTo(0, 0);
+      }));
+    }
     main.appendChild(footer());
   }
 
@@ -859,6 +887,7 @@ function buildDoorAppHtml(options) {
         title: program.title,
         time: program.time || '',
         byAppointment: !!program.byAppointment,
+        leaders: program.leaders || [],
         startMin: typeof program.startMin === 'number' ? program.startMin : null,
         endMin: typeof program.endMin === 'number' ? program.endMin : null
       });
@@ -970,6 +999,9 @@ function buildDoorAppHtml(options) {
     // appointment program and then finds they cannot be booked into it has
     // been sent round a loop the door could have opened flat.
     if (choice.byAppointment) meta.push('Booked by appointment — see a staff member');
+    // WHO LEADS IT (99zzp) — the name members know the class by as often as its
+    // title, and the reason a leader at the door knows not to sign in here.
+    if (choice.leaders && choice.leaders.length) meta.push('Led by ' + choice.leaders.join(' & '));
     var badge = choice.status === 'now' ? '<span class="when now">HAPPENING NOW</span>'
       : (choice.status === 'soon' ? '<span class="when soon">STARTING SOON</span>' : '');
     what.innerHTML = badge + '<span class="title">' + esc(choice.title) + '</span>' +
@@ -1874,6 +1906,238 @@ function buildDoorAppHtml(options) {
   }
 
 
+  // ------------------------------------------------------------ volunteers
+  // "I'M HERE TO VOLUNTEER" (99zzp). One screen: what they are helping with,
+  // about how long, their name, Sign in — and, for anyone signed in earlier
+  // today, their name under "Leaving?" to sign out. It writes ONE row to the
+  // Volunteer_Hours tab and nothing to any roster, which is the whole point:
+  // a volunteer is never counted as attending. Class leaders on Program_Leaders
+  // are told they need not sign in at all — their hours are logged for them.
+
+  /** "Rosie Pressman (T'ai Chi)" for each leader of each of today's programs. */
+  function todaysLeaders() {
+    var out = [];
+    var seen = {};
+    (DAY.programs || []).forEach(function (program) {
+      (program.leaders || []).forEach(function (name) {
+        var line = name + ' (' + program.title + ')';
+        if (seen[line]) return;
+        seen[line] = true;
+        out.push(line);
+      });
+    });
+    return out;
+  }
+
+  function loadVolunteer() {
+    if (!VOL) VOL = { data: null, name: '', what: '', hours: 0, loading: false, failed: false };
+    VOL.loading = true;
+    VOL.failed = false;
+    call('doorVolunteerDay', { location: SETUP.location, dateKey: SETUP.dateKey }, function (res) {
+      if (!VOL) return;
+      VOL.loading = false;
+      if (!res || !res.ok) {
+        VOL.failed = true;
+        if (STEP === 'volunteer') draw();
+        return handle(res);
+      }
+      VOL.data = res;
+      if (!VOL.hours) VOL.hours = res.defaultHours || 2;
+      if (STEP === 'volunteer') draw();
+    }, DAY_TIMEOUT_MS);
+  }
+
+  /** Keep what was typed in the name box across a redraw. */
+  function stashVolunteer() {
+    var box = document.getElementById('volname');
+    if (box && VOL) VOL.name = box.value;
+  }
+
+  function redrawVolunteer() {
+    stashVolunteer();
+    var y = window.scrollY;
+    draw();
+    window.scrollTo(0, y);
+  }
+
+  function volunteerBack() {
+    return button('plain back', '← Back', function () {
+      VOL = null;
+      hideStatus();
+      STEP = 'events';
+      draw();
+      window.scrollTo(0, 0);
+    });
+  }
+
+  /** One tappable choice of what they are helping with. */
+  function volunteerWhatItem(value, title, meta) {
+    var on = VOL.what === value;
+    var li = el('li', 'item' + (on ? ' on' : ''), '');
+    var label = document.createElement('label');
+    var box = document.createElement('input');
+    box.type = 'radio';
+    box.name = 'volwhat';
+    box.checked = on;
+    box.disabled = busy;
+    box.onchange = function () { VOL.what = value; redrawVolunteer(); };
+    var what = el('div', 'what', '');
+    what.innerHTML = '<span class="title">' + esc(title) + '</span>' +
+      (meta ? '<span class="meta">' + esc(meta) + '</span>' : '');
+    label.appendChild(box);
+    label.appendChild(what);
+    li.appendChild(label);
+    return li;
+  }
+
+  /** The recent volunteers whose names contain what has been typed, up to five. */
+  function drawVolunteerMatches(box, holder) {
+    holder.innerHTML = '';
+    var needle = box.value.trim().toLowerCase();
+    if (needle.length < 2 || !VOL.data) return;
+    var shown = 0;
+    (VOL.data.recent || []).forEach(function (name) {
+      if (shown >= 5) return;
+      if (name.toLowerCase() === needle) return;
+      if (name.toLowerCase().indexOf(needle) === -1) return;
+      shown++;
+      var pick = el('button', '', name);
+      pick.type = 'button';
+      pick.onclick = function () {
+        box.value = name;
+        VOL.name = name;
+        holder.innerHTML = '';
+        box.blur();
+      };
+      holder.appendChild(pick);
+    });
+  }
+
+  function drawVolunteer(main) {
+    if (!VOL) VOL = { data: null, name: '', what: '', hours: 0, loading: false, failed: false };
+    main.appendChild(el('h2', '', 'Volunteering today? Thank you!'));
+    main.appendChild(el('p', 'hint',
+      'Sign in here so your hours count. This does not sign you in to a class.'));
+
+    var leaders = todaysLeaders();
+    if (leaders.length) {
+      main.appendChild(el('div', 'note',
+        'Leading a class today? You do not need to sign in. Your hours are logged for you: ' +
+        leaders.join('; ') + '.'));
+    }
+
+    if (!VOL.data) {
+      main.appendChild(el('p', 'hint', VOL.failed
+        ? 'The volunteer list could not be read.' : 'Reading the volunteer list…'));
+      if (VOL.failed) main.appendChild(button('big', 'Try again', loadVolunteer));
+      main.appendChild(volunteerBack());
+      if (!VOL.failed && !VOL.loading) loadVolunteer();
+      return;
+    }
+
+    main.appendChild(el('h2', '', 'What are you helping with?'));
+    var list = el('ul', 'list', '');
+    (DAY.programs || []).forEach(function (program) {
+      list.appendChild(volunteerWhatItem(program.title, 'Helping with ' + program.title, program.time || ''));
+    });
+    (VOL.data.jobs || []).forEach(function (job) {
+      list.appendChild(volunteerWhatItem(job, job, ''));
+    });
+    main.appendChild(list);
+
+    main.appendChild(el('h2', '', 'About how long?'));
+    var hours = el('div', 'hours', '');
+    (VOL.data.hours || []).forEach(function (h) {
+      var b = button(VOL.hours === h ? 'on' : '', h === 1 ? '1 hour' : h + ' hours', function () {
+        VOL.hours = h;
+        redrawVolunteer();
+      });
+      b.type = 'button';
+      b.setAttribute('aria-pressed', VOL.hours === h ? 'true' : 'false');
+      hours.appendChild(b);
+    });
+    main.appendChild(hours);
+    main.appendChild(el('p', 'hint', 'Leaving at a different time? Tap your name under "Leaving?" on your way out.'));
+
+    main.appendChild(field('volname', 'Your name', 'text', VOL.name));
+    var nameBox = document.getElementById('volname') || main.querySelector('#volname');
+    var matches = el('div', 'volmatches', '');
+    main.appendChild(matches);
+    if (nameBox) {
+      nameBox.addEventListener('input', function () {
+        VOL.name = nameBox.value;
+        drawVolunteerMatches(nameBox, matches);
+      });
+    }
+
+    var go = button('big', 'Sign in as a volunteer', submitVolunteer);
+    go.id = 'go';
+    main.appendChild(go);
+
+    var open = VOL.data.open || [];
+    if (open.length) {
+      main.appendChild(el('h2', '', 'Leaving?'));
+      main.appendChild(el('p', 'hint', 'Tap your name to sign out.'));
+      var out = el('ul', 'list', '');
+      open.forEach(function (entry) {
+        var li = el('li', 'item go', '');
+        li.setAttribute('role', 'button');
+        li.setAttribute('tabindex', '0');
+        var what = el('div', 'what', '');
+        what.innerHTML = '<span class="title">' + esc(entry.name) + '</span>' +
+          '<span class="meta">' + esc('Since ' + entry.arrived + (entry.what ? ' · ' + entry.what : '')) + '</span>';
+        li.appendChild(what);
+        li.onclick = function () { if (!busy) signOutVolunteer(entry); };
+        li.onkeydown = function (e) {
+          if (busy || e.target !== li) return;
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); signOutVolunteer(entry); }
+        };
+        out.appendChild(li);
+      });
+      main.appendChild(out);
+    }
+    main.appendChild(volunteerBack());
+  }
+
+  function submitVolunteer() {
+    stashVolunteer();
+    var name = (VOL.name || '').trim();
+    if (!VOL.what) return say('Tap what you are helping with first.', 'err');
+    if (!name) return say('Type your name first.', 'err');
+    setBusy(true);
+    draw();
+    say('Signing you in…', '');
+    call('doorVolunteerSignIn', {
+      location: SETUP.location, dateKey: SETUP.dateKey,
+      name: name, what: VOL.what, hours: VOL.hours
+    }, function (res) {
+      setBusy(false);
+      if (!res || !res.ok) { draw(); return handle(res); }
+      startNextPerson();
+      STEP = 'events';
+      hideStatus();
+      draw();
+      window.scrollTo(0, 0);
+      showDone(res.name || name, [], res.already ? res.message : 'Thank you for volunteering today.');
+    });
+  }
+
+  function signOutVolunteer(entry) {
+    setBusy(true);
+    draw();
+    say('Signing you out…', '');
+    call('doorVolunteerSignOut', { location: SETUP.location, dateKey: SETUP.dateKey, id: entry.id }, function (res) {
+      setBusy(false);
+      if (!res || !res.ok) { draw(); return handle(res); }
+      startNextPerson();
+      STEP = 'events';
+      hideStatus();
+      draw();
+      window.scrollTo(0, 0);
+      showDone(res.name || entry.name, [], res.message || 'Thank you!', 'Signed out. See you next time!');
+    });
+  }
+
   // ------------------------------------------------------------------ writes
   function submit() {
     var programs = Object.keys(PICKED);
@@ -2346,11 +2610,11 @@ function buildDoorAppHtml(options) {
   // typed into the box.
   var DONE_MS = 5000;
   var doneTimer = null;
-  function showDone(name, partyNames, extra) {
+  function showDone(name, partyNames, extra, heading) {
     var box = document.getElementById('done');
     box.innerHTML = '';
     box.appendChild(el('div', 'tick', '✓'));
-    box.appendChild(el('p', 'big', 'You\\'re signed in!'));
+    box.appendChild(el('p', 'big', heading || 'You\\'re signed in!'));
     box.appendChild(el('p', 'name', name +
       (partyNames && partyNames.length ? ' with ' + partyNames.join(', ') : '')));
     if (extra) box.appendChild(el('p', 'more', extra));

@@ -206,6 +206,10 @@ function readWalkInDay(location, dateKeyOverride) {
       addProgram({
         value: sessionValue(title),
         title,
+        // WHO LEADS IT (99zzp), from Program_Leaders — shown as "Led by" on the
+        // tile, and the reason the volunteer screen can tell a leader they
+        // need not sign in. Confirmed leaders only, never a Title_Match guess.
+        leaders: programLeaderNamesFor(title, loc),
         time: eventTimeLabelOf(row[map['Event_Time']]) ||
           formatTimeRange(d, map['Event_End'] === undefined ? '' : row[map['Event_End']]),
         // A chair at a time, not a place in a room — offered, but never

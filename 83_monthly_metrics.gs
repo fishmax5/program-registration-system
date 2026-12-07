@@ -120,6 +120,9 @@ function collectMetricsSourceRows(ss) {
     registrantRows: registrantSheet
       ? readAllSectionedRowValues(registrantSheet, HEADERS.All_Registrants, 'Event_ID') : [],
     registrantMap: getIndexMap(HEADERS.All_Registrants),
+    // Which registrant rows are a LEADER on their own class (99zzp): left out
+    // of registrations, participants and attendance, never out of the meals.
+    isLeaderRow: programLeaderRowTester(),
     // The volunteer visits, parsed once for the whole capture rather than per
     // month (99e). A workbook with no volunteer tab reads as an empty list,
     // which is what makes the three columns below zero rather than absent.
@@ -325,8 +328,11 @@ function metricsContextFor_(source) {
   const rMap = source.registrantMap;
   const activeRegs = [];
   const personsByMonthSite = {};
+  // A leader on their own class is not attending it (99zzp).
+  const isLeaderRow = source.isLeaderRow || (() => false);
   (source.registrantRows || []).forEach(row => {
     if (String(row[rMap['Program_Status']] || '').trim() !== 'Active') return;
+    if (isLeaderRow(row, rMap)) return;
     const when = coerceDate(row[rMap['Event_Date']]);
     const person = normalizeNameKey(row[rMap['Name']]);
     if (!when || !person) return;
@@ -473,6 +479,8 @@ function countMetricsSlice_(monthKey, source, firstMonthByPerson, now, context, 
   const todayKey = formatDateKey(now);
   const sMap = source.sessionMap;
   const rMap = source.registrantMap;
+  // Set by collectMetricsSourceRows() (99zzp); absent means nobody is a leader.
+  const isLeaderRow = source.isLeaderRow || (() => false);
 
   const inMonth = (row, map) => {
     const when = coerceDate(row[map['Event_Date']]);
@@ -537,6 +545,18 @@ function countMetricsSlice_(monthKey, source, firstMonthByPerson, now, context, 
     if (status === 'Waitlisted') { waitlisted++; return; }
     if (status === 'Cancelled' || status === 'Superseded') { cancellations++; return; }
     if (status !== 'Active') return;
+
+    // A LEADER ON THEIR OWN CLASS (99zzp) is not a registration, a participant
+    // or an attendee — "if you lead it, you're not attending it". A lunch they
+    // ordered or ate is still a lunch, so the meal columns still count it.
+    if (isLeaderRow(row, rMap)) {
+      if (String(row[rMap['Lunch_Status']] || '').trim() === 'Needed') {
+        mealsOrdered += readRegistrantMealsOrdered(row, rMap);
+      }
+      if (isTruthyCheckbox(row[rMap['Lunch_Served']])) mealsServed++;
+      mealsConsumed += readRegistrantMealCounts(row, rMap).total;
+      return;
+    }
 
     registrations++;
     if (eventId) activeByEvent[eventId] = (activeByEvent[eventId] || 0) + 1;
@@ -1445,8 +1465,11 @@ function computeProgramAttendance(source, now, options) {
     }
   };
 
+  // A leader on their own class is not attending it (99zzp).
+  const isLeaderRow = source.isLeaderRow || (() => false);
   (source.registrantRows || []).forEach(row => {
     if (String(row[rMap['Program_Status']] || '').trim() !== 'Active') return;
+    if (isLeaderRow(row, rMap)) return;
     const when = coerceDate(row[rMap['Event_Date']]);
     if (!when) return;
     const dateKey = formatDateKey(when);

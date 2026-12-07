@@ -208,6 +208,9 @@ function collectMetricsFileFacts(input, now) {
 
   const registrations = [];
   const meals = [];
+  // A leader on their own class is not attending it (99zzp): their row is
+  // neither a registration nor an attendee here, though a meal is still a meal.
+  const isLeaderRow = input.isLeaderRow || (() => false);
   (input.registrantRows || []).forEach(row => {
     const status = String(row[rMap['Program_Status']] || '').trim();
     if (status !== 'Active' && status !== 'Waitlisted') return;
@@ -219,6 +222,12 @@ function collectMetricsFileFacts(input, now) {
     const filed = metricsFileProgramOf_(row[rMap['Event']], eventId, building, input.aliasIndex);
     const session = sessionFor(eventId, dateKey, building, filed);
     if (status === 'Waitlisted') { session.waitlisted++; return; }
+    if (isLeaderRow(row, rMap)) {
+      if (dateKey < todayKey && isTruthyCheckbox(row[rMap['Lunch_Served']])) {
+        meals.push({ dateKey: dateKey, monthKey: dateKey.slice(0, 7), building: building });
+      }
+      return;
+    }
     registrations.push({
       session: session,
       person: normalizeNameKey(row[rMap['Name']]),
@@ -799,6 +808,7 @@ function writeMetricsFile(options) {
     registrantRows: registrantSheet
       ? readAllSectionedRowValues(registrantSheet, HEADERS.All_Registrants, 'Event_ID') : [],
     registrantMap: getIndexMap(HEADERS.All_Registrants),
+    isLeaderRow: programLeaderRowTester(),
     volunteerVisits: volunteerVisits
   }, now);
 
