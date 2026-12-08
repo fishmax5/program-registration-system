@@ -229,6 +229,9 @@ function menu_showBulkWaitlistOnlyDialog() { recordMenuUsage_('showBulkWaitlistO
 function menu_openGroupRequestsTab() { recordMenuUsage_('openGroupRequestsTab'); return openGroupRequestsTab(); }
 function menu_approveGroupRequestsForProgram() { recordMenuUsage_('approveGroupRequestsForProgram'); return approveGroupRequestsForProgram(); }
 function menu_applyGroupChanges() { recordMenuUsage_('applyGroupChanges'); return applyGroupChanges(); }
+function menu_setUpSharedWaitlists() { recordMenuUsage_('setUpSharedWaitlists'); return setUpSharedWaitlists(); }
+function menu_sendSharedWaitlistTestEmail() { recordMenuUsage_('sendSharedWaitlistTestEmail'); return sendSharedWaitlistTestEmail(); }
+function menu_toggleSharedWaitlistEmails() { recordMenuUsage_('toggleSharedWaitlistEmails'); return toggleSharedWaitlistEmails(); }
 function menu_setUpEmailGroups() { recordMenuUsage_('setUpEmailGroups'); return setUpEmailGroups(); }
 function menu_showRelocateSessionsDialog() { recordMenuUsage_('showRelocateSessionsDialog'); return showRelocateSessionsDialog(); }
 function menu_showTriageToProgramDialog() { recordMenuUsage_('showTriageToProgramDialog'); return showTriageToProgramDialog(); }

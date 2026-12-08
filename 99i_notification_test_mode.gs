@@ -152,13 +152,20 @@ function divertNotificationForTest(request) {
   }
   __notificationTestDiverted++;
   noteNotificationTestModeOnce_();
-  return {
+  const block = describeDivertedNotification(req, realTo);
+  const diverted = {
     to: office,
     subject: NOTIFICATION_TEST_SUBJECT_PREFIX +
       String(req.subject === null || req.subject === undefined ? '' : req.subject),
-    body: describeDivertedNotification(req, realTo) +
-      String(req.body === null || req.body === undefined ? '' : req.body)
+    body: block + String(req.body === null || req.body === undefined ? '' : req.body)
   };
+  // A message with an HTML version or a file is rehearsed WITH them — the
+  // block on top, the message as it would be read underneath.
+  if (req.htmlBody) {
+    diverted.htmlBody = `<pre style="font-size:13px">${escapeHtmlForDialog(block)}</pre>${req.htmlBody}`;
+  }
+  if (req.attachments && req.attachments.length) diverted.attachments = req.attachments;
+  return diverted;
 }
 
 // ---------------------------------------------------------------------------

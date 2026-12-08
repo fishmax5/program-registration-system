@@ -366,7 +366,13 @@ function buildCoordinatorMenu_(ui, title, role) {
       .addSubMenu(ui.createMenu('\u2709\ufe0f Email Groups')
         .addItem('Open Group Requests (and propose from rosters)', menuFn_('openGroupRequestsTab'))
         .addItem('Approve a Program\u2019s Requests\u2026', menuFn_('approveGroupRequestsForProgram'))
-        .addItem('Apply Group Changes Now', menuFn_('applyGroupChanges')))
+        .addItem('Apply Group Changes Now', menuFn_('applyGroupChanges'))
+        // SHARED WAITLISTS (99zzq): one list across every session of a class,
+        // kept in a group and mailed to its leader once a day at most.
+        .addSeparator()
+        .addItem('Set Up Shared Waitlists (Tuesday T\u2019ai Chi)', menuFn_('setUpSharedWaitlists'))
+        .addItem('Send Me a Test Waitlist Email', menuFn_('sendSharedWaitlistTestEmail'))
+        .addItem('Turn Leader Waitlist Emails On / Off\u2026', menuFn_('toggleSharedWaitlistEmails')))
       // THE ONE-ROW DELETE, beside the roll tools because it is the same job
       // at the other tab: a duplicate found while reading down a list. Mark
       // the rows on All_Registrants (Manual_Override → "Remove This Row"),

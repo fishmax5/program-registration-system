@@ -360,6 +360,8 @@ function normalizeBccList(bcc) {
  *                the send. A caller may well have checked it already; this is
  *                the check that is guaranteed to have run.
  *   recordSent   optional () => void: called ONLY after the message is away.
+ *   htmlBody     optional: an HTML version of `body`, for a reader on a phone.
+ *   attachments  optional: blobs to attach (99zzq's contacts file).
  *
  * Returns { status, cost, error } where status is one of:
  *   'sent'        it went. `cost` is what it took off the quota.
@@ -523,6 +525,11 @@ function sendRationedEmail(request) {
     replyTo: MAIL_REPLY_TO,
     name: MAIL_SENDER_NAME
   };
+  // OPTIONAL, and only for a caller that needs them (the shared-waitlist
+  // digest, 99zzq: large type on a phone and a contacts file). Added to the
+  // envelope only when given, so every other caller's message is unchanged.
+  if (req.htmlBody) options.htmlBody = String(req.htmlBody);
+  if (req.attachments && req.attachments.length) options.attachments = req.attachments;
   const forwardToOffice = !!req.officeCopy && bccList.length > 0;
   if (bccList.length > 0 && !forwardToOffice) options.bcc = bccList.join(',');
 
@@ -582,6 +589,8 @@ function sendMemberMail_(options) {
     try {
       const extra = { from: MAIL_FROM_ADDRESS, replyTo: options.replyTo, name: options.name };
       if (options.bcc) extra.bcc = options.bcc;
+      if (options.htmlBody) extra.htmlBody = options.htmlBody;
+      if (options.attachments) extra.attachments = options.attachments;
       GmailApp.sendEmail(options.to, options.subject, options.body, extra);
       return;
     } catch (err) {

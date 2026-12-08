@@ -122,7 +122,10 @@ const EMAIL_GROUP_KINDS = { CLASS: 'Class', INTEREST: 'Interest' };
 const GROUP_REQUEST_STATUSES = ['Pending', 'Approved', 'Added', 'Removed', 'Failed', 'Declined'];
 const GROUP_REQUEST_SOURCES = {
   REGISTRATION: 'registration', SETUP: 'setup', DOOR: 'door',
-  SELF_SERVE: 'self-serve', STAFF: 'staff'
+  SELF_SERVE: 'self-serve', STAFF: 'staff',
+  // A shared waitlist's own rows (99zzq). Not a roster source: the people a
+  // leader picks off the waitlist stay on it, so the roster never removes them.
+  WAITLIST: 'waitlist'
 };
 /** The sources whose rows the roster may also take away again. */
 const GROUP_ROSTER_SOURCES = ['registration', 'setup'];
@@ -1137,9 +1140,13 @@ function leaderEmailsForGroupScope_(scopeKey, sessions) {
   const out = {};
   Object.keys(sessions.byEvent).forEach(id => {
     const s = sessions.byEvent[id];
-    const key = scopeKey.indexOf('course:') === 0
-      ? (s.formId === scopeKey.slice('course:'.length))
-      : (normalizeNameKey(canonicalProgramTitle(s.title, s.location) || s.title) === scopeKey.slice('program:'.length));
+    // A shared waitlist (99zzq) spans every session its own rule matches, so
+    // its class leader manages the group exactly as they would a course's.
+    const key = scopeKey.indexOf(SHARED_WAITLIST_SCOPE_PREFIX) === 0
+      ? sharedWaitlistScopeMatchesSession_(scopeKey, s.title, s.location)
+      : scopeKey.indexOf('course:') === 0
+        ? (s.formId === scopeKey.slice('course:'.length))
+        : (normalizeNameKey(canonicalProgramTitle(s.title, s.location) || s.title) === scopeKey.slice('program:'.length));
     if (!key) return;
     (index[leaderProgramKey(s.title, s.location)] || []).forEach(l => {
       (l.emails || []).forEach(e => { const n = normalizeGroupEmail_(e); if (isPlausibleEmail(n)) out[n] = true; });
