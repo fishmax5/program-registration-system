@@ -246,7 +246,16 @@ function relocateRegistrantRows_(rows, map, fromEventId, to, lunchOffered, noteT
     row[map['Event_ID']] = to.eventId;
     if (String(row[map['Program_Status']] || '').trim() === 'Active' && map['Lunch_Status'] !== undefined) {
       const type = String(row[map['Lunch_Type']] || '').trim();
-      if (type && type !== 'No Lunch' && !lunchOffered) {
+      // A MEAL IS A MEAL BEFORE ITS MENU IS KNOWN. A date further out than
+      // Lunch_Schedule reaches has a blank Lunch_Type and a Lunch_Status of
+      // Needed (a standing-list member's "Yes - Lunch", say), and reading the
+      // type alone let exactly those meals ride along to a building that
+      // serves none: the January World Affairs dates moved to Ashbridge kept
+      // seven meals each, while the December ones, whose menu was already
+      // typed, were dropped as they should have been.
+      const status = String(row[map['Lunch_Status']] || '').trim();
+      const wantsMeal = (type && type !== 'No Lunch') || (!type && status === 'Needed');
+      if (wantsMeal && !lunchOffered) {
         row[map['Lunch_Type']] = 'No Lunch';
         row[map['Lunch_Status']] = 'No Lunch';
         writeMealsOrdered(row, map, 0);
