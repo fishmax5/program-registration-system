@@ -473,7 +473,7 @@ const LEADER_DESCRIPTION_NOTE_PREFIX = 'Added from the calendar: ';
 
 /** Words that, before a name in the same line, say that person leads the session. */
 const LEADER_DESCRIPTION_CUE =
-  /(?:^|[^a-z])(?:instructors?|teachers?|taught by|led by|leaders?|facilitators?|facilitated by|presented by|presenters?|hosted by|hosts?|speakers?|coach(?:ed by)?|counselors?|with|w\s*\/)(?=$|[^a-z])/i;
+  /(?:^|[^a-z])(?:instructors?|teachers?|taught by|led by|leaders?|(?:program\s+)?leads?|facilitators?|facilitated by|presented by|presenters?|hosted by|hosts?|speakers?|coach(?:ed by)?|counselors?|with|w\s*\/)(?=$|[^a-z])/i;
 
 /** A name as a whole-word, case- and spacing-blind pattern. Apostrophes fold to '. */
 function leaderNamePattern_(name) {
