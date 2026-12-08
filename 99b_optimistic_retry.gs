@@ -329,11 +329,21 @@ function flushOptimisticRetryQueue(options) {
         log(`flushOptimisticRetryQueue: a ${outcome.entry.kind} that failed at the desk has now been written.`);
         return;
       }
-      const message = (result && result.message) || 'It could not be written.';
+      // A door sign-in's answer is its headline AND the notes under it — the
+      // notes are the only part that says why (doorSignInRefusalText, 72).
+      const message = outcome.entry.kind === 'doorSignIn' && result
+        ? doorSignInRefusalText(result)
+        : ((result && result.message) || 'It could not be written.');
       const tries = Number(outcome.entry.tries || 0) + 1;
-      if (tries >= OPTIMISTIC_RETRY_MAX_TRIES) {
+      // A REFUSAL ENDS THE RETRIES. A door sign-in that came back `refused`
+      // (74) reached a free workbook and was told no — an appointment never
+      // booked, a lunch on a day with none — and will be told no every time.
+      // The cap below was written for exactly that case, but forty minutes is
+      // long enough for the person to have gone home; the office hears now.
+      const refused = outcome.entry.kind === 'doorSignIn' && !!(result && result.refused);
+      if (refused || tries >= OPTIMISTIC_RETRY_MAX_TRIES) {
         done[outcome.entry.id] = true;
-        reportExhaustedOptimisticRetry(outcome.entry, message, tries);
+        reportExhaustedOptimisticRetry(outcome.entry, message, tries, { refused });
         return;
       }
       retry[outcome.entry.id] = tries;
@@ -437,7 +447,7 @@ function applyQueuedHouseholdQuickMark(base) {
  * adding a third urgent caller is a decision and not a detail. This is not a
  * third: it is the same two, moved behind the retries.
  */
-function reportExhaustedOptimisticRetry(entry, message, tries) {
+function reportExhaustedOptimisticRetry(entry, message, tries, opts) {
   try {
     const args = entry.args || {};
     const what = entry.kind === 'doorSignIn' ? 'A door app sign-in'
@@ -447,9 +457,13 @@ function reportExhaustedOptimisticRetry(entry, message, tries) {
       : 'A mark made at the desk';
     log(`⚠️ Giving up on a queued ${entry.kind} after ${tries} attempt(s): ${message}`);
     notifyAdminUrgent(`Still could not save: ${args.name || '(no name)'}`,
-      `${what} was shown as done and then refused, and has been retried ` +
-      `${tries} times over the last ${Math.round(tries * OPTIMISTIC_RETRY_DELAY_MS / 60000)} minutes ` +
-      `without ever going through. Whoever made it has long since moved on.\n\n` +
+      (opts && opts.refused
+        ? `${what} was shown as done and then refused. It waited for a sync to finish, ` +
+          `and when it was tried the workbook said no for the reason below, which trying ` +
+          `again will not change.\n\n`
+        : `${what} was shown as done and then refused, and has been retried ` +
+          `${tries} times over the last ${Math.round(tries * OPTIMISTIC_RETRY_DELAY_MS / 60000)} minutes ` +
+          `without ever going through. Whoever made it has long since moved on.\n\n`) +
       `Name: ${args.name || '(no name)'}\n` +
       `Location: ${args.location || '(none)'}\n` +
       `Session: ${args.session || args.dateKey || '(none chosen)'}\n` +

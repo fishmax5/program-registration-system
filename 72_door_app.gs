@@ -233,9 +233,27 @@ function doorSignInOne(payload) {
     return { ok: false, message: 'Something went wrong.', lines: [], name: '' };
   }
   if (res && !res.ok && !res.needsPin) {
-    reportDoorSignInFailure(payload, res.message || '(no message came back)');
+    reportDoorSignInFailure(payload, doorSignInRefusalText(res), { refused: !!res.refused });
   }
   return res;
+}
+
+/**
+ * WHAT THE WORKBOOK SAID, AND WHY — the headline AND the lines under it.
+ *
+ * walkInSignIn()'s headline for a sign-in that wrote nothing is always the
+ * same sentence ("Nothing was recorded for … Read the notes below"), and the
+ * notes below are the only part that says what went wrong: "Low Cost Wills is
+ * booked by appointment", "No lunch is being served". Every mail about a
+ * failed door sign-in used to carry the headline alone, so the office was told
+ * to read notes it was never sent, and could not tell why Jim Mullahy kept
+ * being turned away. Both mails now quote the notes.
+ */
+function doorSignInRefusalText(res) {
+  const head = String((res && res.message) || '(no message came back)');
+  const lines = (res && Array.isArray(res.lines) ? res.lines : [])
+    .map(line => String(line || '').trim()).filter(Boolean);
+  return lines.length ? `${head}\n${lines.map(line => `  • ${line}`).join('\n')}` : head;
 }
 
 /**
@@ -244,8 +262,9 @@ function doorSignInOne(payload) {
  * rather than taking the already-parsed args, so a thrown-before-parsing
  * failure can still be reported with whatever of the payload is readable.
  */
-function reportDoorSignInFailure(payload, reason) {
+function reportDoorSignInFailure(payload, reason, opts) {
   const args = parseCheckInPayload(payload);
+  const refused = !!(opts && opts.refused);
 
   // THE SAME "TRY IT AGAIN FIRST" AS THE DESK (97). A door sign-in refused
   // because the workbook was mid-sync is the commonest failure here by a wide
@@ -254,10 +273,19 @@ function reportDoorSignInFailure(payload, reason) {
   // is what happens once the retries are spent — or straight away when the
   // queue itself could not be written, because a visit that is neither
   // recorded nor queued nor reported is a visit nobody knows happened.
-  if (queueOptimisticRetry('doorSignIn', args, reason)) return;
+  //
+  // EXCEPT A REFUSAL. When the workbook was free, read the day and said no to
+  // every tick (an appointment the person never booked, a meal on a day with
+  // none), trying again says no twenty more times over forty minutes, and the
+  // mail that finally goes out arrives after the person has gone home. Mailed
+  // at once instead, with the reason, while someone can still sort it out.
+  if (!refused && queueOptimisticRetry('doorSignIn', args, reason)) return;
 
   const lines = [
-    'A door app sign-in did not complete, but the tablet had already shown the visitor "Signed in" — see 73_door_app_html.gs\'s send().',
+    // Read by the office, so in the office's words: what the visitor saw,
+    // and that nothing reached the sheet. (The tablet answers before it
+    // writes — see 73_door_app_html.gs's send().)
+    'The door tablet told this visitor "Signed in", but nothing was written to the workbook.',
     '',
     `Name: ${args.name || '(none)'}`,
     `Location: ${args.location || '(none)'}`,
@@ -271,7 +299,7 @@ function reportDoorSignInFailure(payload, reason) {
   ];
   // URGENT, not the daily digest: somebody is standing at the door and the
   // visit may need entering by hand today. See notifyAdminUrgent() (15).
-  notifyAdminUrgent('[Door app] A sign-in did not complete', lines.join('\n'),
+  notifyAdminUrgent(`[Door app] Not signed in: ${args.name || '(no name)'}`, lines.join('\n'),
     // The tablet has no signed-in person, so this goes to Caroline alone.
     { to: [MAIL_REPLY_TO] });
 }

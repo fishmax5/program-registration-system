@@ -607,6 +607,35 @@ function readWalkInMembers() {
 }
 
 /**
+ * WHO IS SIGNING IN, AMONG EVERYBODY THE DAY EXPECTS — GUESTS INCLUDED.
+ *
+ * readWalkInDay() folds a guest under the member who brought them, so the
+ * name list greets a party rather than three strangers. But a guest is still
+ * a person with a booking of their own, and the search box finds them by name
+ * off the member roll and sends their sign-in through here on its own. Looking
+ * only at the top-level cards missed them: the person came back null, every
+ * program they were booked on read as "not registered", and an appointment
+ * program (Low Cost Wills) refuses an unbooked walk-in — so the sign-in wrote
+ * nothing. Justina Barrett on 2026-12-08 (filed as John Wentz's guest, the
+ * staff member who booked the slot) and Mrs. Pavloff on 2026-11-10 (John Pavloff's guest) were both
+ * this, both on Low Cost Wills, both entered by hand afterwards.
+ *
+ * A top-level card wins over a guest entry of the same name, because that is
+ * the one the name list shows.
+ */
+function findWalkInDayPerson_(people, name) {
+  const key = normalizeNameKey(name);
+  const list = people || [];
+  const top = list.filter(p => p.key === key)[0];
+  if (top) return top;
+  for (let i = 0; i < list.length; i++) {
+    const guest = (list[i].guests || []).filter(g => g.key === key)[0];
+    if (guest) return guest;
+  }
+  return null;
+}
+
+/**
  * ONE PERSON, SIGNED IN — the page's only write.
  *
  * Payload: { location, name, phone, email, newMember, programs: [value…],
@@ -683,7 +712,20 @@ function walkInSignIn(payload) {
   }
 
   const lines = [];
-  const person = day.people.filter(p => p.key === normalizeNameKey(name))[0] || null;
+  const person = findWalkInDayPerson_(day.people, name);
+
+  // WHETHER ANY MARK WAS TURNED AWAY ONLY FOR WANT OF THE LOCK. A sign-in that
+  // wrote nothing for that reason is worth trying again in two minutes; one
+  // that wrote nothing because the workbook said no (an appointment nobody
+  // booked, a lunch on a day with none) will say no every time, and is
+  // `refused` on the way out so the caller can tell staff NOW, while the
+  // person may still be in the building — see reportDoorSignInFailure() (72).
+  let sawBusy = false;
+  const mark = markArgs => {
+    const got = applyQuickMarkFromDialog(markArgs);
+    if (got && got.busy) sawBusy = true;
+    return got;
+  };
 
   // THE MEMBER ROW GOES IN FIRST, and its failure is reported rather than
   // thrown: somebody is standing at the door, and losing their sign-in to a
@@ -718,7 +760,7 @@ function walkInSignIn(payload) {
         'Nothing was added for it.');
       return;
     }
-    const res = applyQuickMarkFromDialog({
+    const res = mark({
       ledgerSource: LEDGER_SOURCES.DOOR,
       location,
       session: program.value,
@@ -744,7 +786,7 @@ function walkInSignIn(payload) {
       // for themselves.
       (person && person.guests || []).forEach(guest => {
         if (guest.registered.indexOf(program.value) === -1) return;
-        const guestRes = applyQuickMarkFromDialog({
+        const guestRes = mark({
           ledgerSource: LEDGER_SOURCES.DOOR,
           location, session: program.value, name: guest.name, attended: true, register: false
         });
@@ -769,7 +811,7 @@ function walkInSignIn(payload) {
       // on its own is the TAKE-OUT case, which clears attendance — see
       // applyQuickMarkLocked() — and somebody standing at the door plainly
       // came in.
-      const res = applyQuickMarkFromDialog({
+      const res = mark({
         ledgerSource: LEDGER_SOURCES.DOOR,
         location,
         session: person.lunchOn || firstProgramValue || day.lunch.value,
@@ -794,7 +836,7 @@ function walkInSignIn(payload) {
       // two. With no program ticked there is nothing to attach it to, and the
       // day's own lunch session is what the meal belongs to.
       const lunchSession = firstProgramValue || day.lunch.value;
-      const res = applyQuickMarkFromDialog({
+      const res = mark({
         ledgerSource: LEDGER_SOURCES.DOOR,
         location,
         session: lunchSession,
@@ -815,7 +857,7 @@ function walkInSignIn(payload) {
         // They cannot be one call: applyQuickMarkLocked() treats a sign-up and
         // a served tick as mutually exclusive on purpose, because one is a
         // meal expected and the other a meal already gone.
-        const handed = applyQuickMarkFromDialog({
+        const handed = mark({
           ledgerSource: LEDGER_SOURCES.DOOR,
           location, session: lunchSession, name, attended: true, lunch: true
         });
@@ -841,7 +883,7 @@ function walkInSignIn(payload) {
   // offers (checkInRegister()), which is a Club_Members row and a place on
   // every future date of that program rather than on this one date.
   upcoming.forEach(session => {
-    const res = applyQuickMarkFromDialog({
+    const res = mark({
       ledgerSource: LEDGER_SOURCES.DOOR,
       location,
       session,
@@ -887,7 +929,7 @@ function walkInSignIn(payload) {
     ? `✅ Signed in — ${name}.`
     : `⚠️ Nothing was recorded for ${name}. Read the notes below, or ask a staff member.`;
   log(`walkInSignIn: ${message} ${lines.join(' | ')}`);
-  return { ok: !!done, message, lines, name };
+  return { ok: !!done, message, lines, name, refused: !done && !sawBusy };
 }
 
 /**

@@ -142,6 +142,39 @@ doorResults = [{ ok: true }];
 res = sandbox.flushOptimisticRetryQueue({ waitMs: 1 });
 check('...and is applied without the script lock', [res.applied, res.pending], [1, 0]);
 
+// A DOOR SIGN-IN THE WORKBOOK REFUSED IS NOT RETRIED FOR FORTY MINUTES. It
+// waited behind a sync, was then tried against a free workbook and told no
+// (an appointment nobody booked) — which it will be told every time. Justina
+// Barrett on 2026-12-08 was mailed forty minutes after she had arrived.
+reset();
+sandbox.queueOptimisticRetry('doorSignIn', { name: 'Justina Barrett', location: 'Ashbridge' }, 'Queued behind a sync');
+doorResults = [{ ok: false, refused: true,
+  message: '⚠️ Nothing was recorded for Justina Barrett. Read the notes below, or ask a staff member.',
+  lines: ['⚠️ Low Cost Wills is booked by appointment — see a staff member to make one. Nothing was added for it.'] }];
+sandbox.flushOptimisticRetryQueue({ waitMs: 1 });
+check('a refused door sign-in is reported on its first try', [queued().length, urgent.length], [0, 1]);
+check('...quoting why, not just the headline', urgent[0].body.indexOf('booked by appointment') !== -1, true);
+check('...and not claiming twenty retries', urgent[0].body.indexOf('retried') === -1, true);
+
+// A door sign-in that wrote nothing only for want of the lock is still retried.
+reset();
+sandbox.queueOptimisticRetry('doorSignIn', { name: 'Drew Meiers', location: 'Ashbridge' }, 'busy');
+doorResults = [{ ok: false, refused: false, message: 'busy', lines: [] }];
+sandbox.flushOptimisticRetryQueue({ waitMs: 1 });
+check('a door sign-in that was only busy stays queued', [queued().length, urgent.length], [1, 0]);
+
+// The door's own path: a refusal the workbook gave straight away is mailed,
+// not queued behind forty minutes of retries.
+reset();
+vm.runInContext(`this.doorSignInOne = doorSignInOne;`, sandbox);
+doorResults = [{ ok: false, refused: true, message: 'Nothing was recorded for Ann.',
+  lines: ['⚠️ Low Cost Wills is booked by appointment.'] }];
+sandbox.doorSignInOne(JSON.stringify({ name: 'Ann', location: 'Ashbridge' }));
+check('a refused door sign-in is mailed at once, not queued', [queued().length, urgent.length], [0, 1]);
+doorResults = [{ ok: false, message: 'busy' }];
+sandbox.doorSignInOne(JSON.stringify({ name: 'Ann', location: 'Ashbridge' }));
+check('...while one that was not refused is still queued', [queued().length, urgent.length], [1, 1]);
+
 // ---------------------------------------------------------------------------
 // A QUEUED DESK MARK THAT IS GIVEN UP ON REACHES THE OFFICE, not only the next
 // tablet to load a roster. The page list is dismissed by whoever sees it first

@@ -331,6 +331,23 @@ if (sentMail.length) {
   ok('to Caroline, not the office table', sentMail[0].to === vm.runInContext('MAIL_REPLY_TO', sandbox));
 }
 
+// THE NOTES UNDER THE HEADLINE GO IN THE MAIL. The headline for a sign-in
+// that wrote nothing is always "Nothing was recorded … Read the notes below",
+// and the office used to be sent the headline alone — so it could not tell
+// why Jim Mullahy kept being turned away (an appointment he had not booked).
+sentMail.length = 0;
+sandbox.walkInSignIn = () => ({ ok: false, refused: true,
+  message: '⚠️ Nothing was recorded for Jim Mullahy. Read the notes below, or ask a staff member.',
+  lines: ['⚠️ Computer Tech Support is booked by appointment — see a staff member to make one. Nothing was added for it.'],
+  name: 'Jim Mullahy' });
+sandbox.doorSignIn(JSON.stringify({ name: 'Jim Mullahy', location: 'Ashbridge' }));
+ok('a refused sign-in is mailed', sentMail.length === 1);
+if (sentMail.length) {
+  ok('with the reason under the headline, not just the headline',
+    /booked by appointment/.test(sentMail[0].body));
+  ok('naming the person in the subject', /Jim Mullahy/.test(sentMail[0].subject));
+}
+
 sentMail.length = 0;
 sandbox.walkInSignIn = () => ({ ok: false, needsPin: true, message: 'Wrong PIN.' });
 const pinRes = sandbox.doorSignIn(JSON.stringify({ name: 'Joan Alvarez', location: 'Narberth' }));
