@@ -87,6 +87,9 @@ const named = (name, text) => sandbox.descriptionNamesLeader_(text, sandbox.lead
 check('"Instructor: Name" names them', named('Rosie Pressman', "Gentle T'ai Chi.\nInstructor: Rosie Pressman"), true);
 check('"w/ Name" names them', named('Heather Turner', 'Free 20-minute consults w/ Heather Turner, Esq.'), true);
 check('"w/ <role> Name" names them', named('Carla Pierini', 'Sewing w/ Fashion designer Carla Pierini'), true);
+check('"Program Lead: Name." names them', named('Jane Shafter', 'Program Lead: Jane Shafter.\n\n[Club]'), true);
+check('"Lead: Name" names them', named('Gerry Hebert', 'Lead: Gerry Hebert'), true);
+check('"lead" inside another word does not', named('Gerry Hebert', 'Mislead Gerry Hebert'), false);
 check('"With Name." names them', named('Gerry Hebert', 'Line dancing. With Gerry Hebert.'), true);
 check('casing and spacing do not matter', named('Susan Munson', 'with   SUSAN munson'), true);
 check('a curly apostrophe matches a straight one', named("Pat O'Neil", 'Led by Pat O’Neil'), true);
