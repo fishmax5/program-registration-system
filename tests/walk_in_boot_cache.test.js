@@ -150,7 +150,7 @@ function liveDay(location, names, dateKey) {
 // ---------------------------------------------------------------------------
 reset();
 sandbox.writeWalkInDayStore({
-  schema: 1, dateKey: TODAY, builtAt: '8:40 AM', builtAtMs: 1,
+  schema: 2, dateKey: TODAY, builtAt: '8:40 AM', builtAtMs: 1,
   members: [{ name: 'Ruth Adler', key: 'ruth adler' }],
   days: { Narberth: dayFor('Narberth', ['Ada Cole']) }
 });
@@ -172,7 +172,7 @@ ok('a building with nothing stored is null, not an empty day',
 // must not open on yesterday.
 reset();
 sandbox.writeWalkInDayStore({
-  schema: 1, dateKey: YESTERDAY, builtAt: '8:40 AM', builtAtMs: 1,
+  schema: 2, dateKey: YESTERDAY, builtAt: '8:40 AM', builtAtMs: 1,
   members: [], days: { Narberth: dayFor('Narberth', ['Ada Cole'], YESTERDAY) }
 });
 ok('yesterday\'s store is never served', sandbox.storedWalkInDay('Narberth') === null);
@@ -192,7 +192,7 @@ ok('a store from another schema is refused', sandbox.readWalkInDayStore() === nu
 // ---------------------------------------------------------------------------
 reset();
 sandbox.writeWalkInDayStore({
-  schema: 1, dateKey: TODAY, builtAt: '8:40 AM', builtAtMs: 1,
+  schema: 2, dateKey: TODAY, builtAt: '8:40 AM', builtAtMs: 1,
   members: [], days: { Narberth: dayFor('Narberth', ['Ada Cole']) }
 });
 ok('the store is written to Script Properties too',
@@ -208,7 +208,7 @@ ok('and the day survives the cache going away',
 // ---------------------------------------------------------------------------
 reset();
 sandbox.writeWalkInDayStore({
-  schema: 1, dateKey: TODAY, builtAt: '8:40 AM', builtAtMs: 1,
+  schema: 2, dateKey: TODAY, builtAt: '8:40 AM', builtAtMs: 1,
   members: [{ name: 'Ruth Adler', key: 'ruth adler' }],
   days: {
     Narberth: dayFor('Narberth', ['Ada Cole']),
@@ -245,7 +245,7 @@ reset();
 const bigRoll = [];
 for (let i = 0; i < 20000; i++) bigRoll.push({ name: `Member Number ${i}`, key: `m${i}` });
 sandbox.writeWalkInDayStore({
-  schema: 1, dateKey: TODAY, builtAt: '8:40 AM', builtAtMs: 1,
+  schema: 2, dateKey: TODAY, builtAt: '8:40 AM', builtAtMs: 1,
   members: bigRoll, days: { Narberth: dayFor('Narberth', ['Ada Cole']) }
 });
 const trimmed = sandbox.walkInBootSnapshot();
@@ -262,7 +262,7 @@ ok('while the day itself always travels',
 // ---------------------------------------------------------------------------
 reset();
 sandbox.writeWalkInDayStore({
-  schema: 1, dateKey: TODAY, builtAt: '8:40 AM', builtAtMs: 1,
+  schema: 2, dateKey: TODAY, builtAt: '8:40 AM', builtAtMs: 1,
   members: [], days: { Narberth: dayFor('Narberth', ['Ada Cole']) }
 });
 sandbox.CALENDAR_MAP.__test__ = 'Narberth';
