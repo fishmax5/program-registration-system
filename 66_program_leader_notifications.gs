@@ -619,6 +619,12 @@ function notifyProgramLeadersOfRosterChanges(sessionRows, registrantRows) {
     diffs[diffKey] = diffLeaderAlertRosters(baseline, rosters[program.key] || {}, window);
   }));
 
+  // A program on a SHARED waitlist whose digest is on (99zzq) has its waitlist
+  // told once a day in a list of its own, so its waitlist lines are left out
+  // here — the leader would otherwise hear about every one of them twice. A
+  // program left with nothing else to say is not mailed at all.
+  const sharedWaitlistKeys = sharedWaitlistDigestProgramKeys_(sessionRows);
+
   let sent = 0;
   let paused = 0;
   let stoppedForToday = false;
@@ -628,8 +634,10 @@ function notifyProgramLeadersOfRosterChanges(sessionRows, registrantRows) {
     if (stoppedForToday) return;
     const programs = [];
     leader.programs.forEach(program => {
-      const changes = diffs[diffKeyFor(program, leader)];
+      let changes = diffs[diffKeyFor(program, leader)];
       if (!changes || changes.length === 0) return;
+      if (sharedWaitlistKeys[program.key]) changes = changes.filter(c => !isSharedWaitlistChange_(c));
+      if (changes.length === 0) return;
       // The registry's spelling wins where there IS a shared sheet — that is
       // the title the leader sees on the file the email links to, and the two
       // disagreeing would read as two different classes.

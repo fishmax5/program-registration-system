@@ -270,6 +270,15 @@ const REGISTRATION_SYNC_TAIL_STEPS = [
     run: ctx => sendProgramLeaderDaySnapshotDigests(ctx.sessionRows(), ctx.settledRows())
   },
   {
+    // AFTER the two leader passes, so the alert that leaves a shared list's
+    // waitlist lines out runs before the list's own digest. Does nothing until
+    // somebody presses Set Up Shared Waitlists; at most one digest a day per
+    // list, only when someone new joined — see 99zzq.
+    id: 'shared_waitlists',
+    label: 'keeping the shared waitlists',
+    run: ctx => { runSharedWaitlists(ctx.sessionRows(), ctx.settledRows()); return undefined; }
+  },
+  {
     // The step that reaches outside the workbook to other people, so it acts
     // on the settled picture rather than on rows a later step might cancel.
     id: 'calendar_invites',

@@ -100,6 +100,10 @@ const SHEET_NAMES = {
   // The queue: one row per person per group, and the only thing Apply Group
   // Changes reads. Approve to add; Removed to take off. See 99zzh.
   GROUP_REQUESTS: 'Group_Requests',
+  // One row per person on a SHARED waitlist — one list across every session
+  // of a class (the Tuesday T'ai Chi waiting list), kept in a Google Group and
+  // mailed to the class leader as a daily digest. See 99zzq.
+  SHARED_WAITLIST: 'Shared_Waitlist',
   // The append-only record of what happened to every registration — one row
   // per EVENT (registered, cancelled, moved, corrected), never edited, never
   // removed. All_Registrants is one row per person per session MUTATED IN
@@ -1188,6 +1192,15 @@ defineLazyGlobal_('HEADERS', () => ({
   Group_Requests: [
     'Name', 'Email', 'Group', 'Source', 'Status', 'Approved_By',
     'Approve', 'Requested_On', 'Applied_On', 'In_Group', 'Notes', 'Request_ID'
+  ],
+  /**
+   * Shared_Waitlist — one row per person per shared waitlist (99zzq), in the
+   * order they joined. Status is On list or Removed (staff only); Emailed_On is
+   * written when the leader's digest that first named them went out.
+   */
+  Shared_Waitlist: [
+    'Waitlist', 'Name', 'Email', 'Phone', 'Program', 'First_Date', 'Joined_On',
+    'Status', 'Emailed_On', 'Notes', 'Entry_ID'
   ]
 }));
 
