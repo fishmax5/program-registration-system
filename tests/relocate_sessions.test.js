@@ -154,6 +154,21 @@ const sessions = [
   const kept = [rrow({ Event_ID: 'n1', Name: 'Eve', Program_Status: 'Active', Lunch_Type: 'Chicken', Lunch_Status: 'Needed' })];
   const out2 = sandbox.relocateRegistrantRows_(kept, regMap, 'n1', to, true, 'x');
   ok('lunch served there: the meal is kept', kept[0][regMap['Lunch_Status']] === 'Needed' && out2.mealsDropped === 0);
+
+  // A date past the menu: no Lunch_Type yet, but the meal is wanted.
+  const unpriced = [
+    rrow({ Event_ID: 'n1', Name: 'Kim', Program_Status: 'Active', Lunch_Type: '', Lunch_Status: 'Needed' }),
+    rrow({ Event_ID: 'n1', Name: 'Lou', Program_Status: 'Active', Lunch_Type: '', Lunch_Status: '' })
+  ];
+  const out3 = sandbox.relocateRegistrantRows_(unpriced, regMap, 'n1', to, false, 'x');
+  ok('no lunch there: a meal with no menu yet is taken off too',
+    unpriced[0][regMap['Lunch_Status']] === 'No Lunch' && unpriced[0][regMap['Lunch_Type']] === 'No Lunch' &&
+    out3.mealsDropped === 1);
+  ok('a row that never asked for a meal is not counted as one dropped',
+    unpriced[1][regMap['Lunch_Status']] === '' && unpriced[1][regMap['Lunch_Type']] === '');
+  const unpricedKept = [rrow({ Event_ID: 'n1', Name: 'Max', Program_Status: 'Active', Lunch_Type: '', Lunch_Status: 'Needed' })];
+  sandbox.relocateRegistrantRows_(unpricedKept, regMap, 'n1', to, true, 'x');
+  ok('lunch served there: a meal with no menu yet is kept', unpricedKept[0][regMap['Lunch_Status']] === 'Needed');
 }
 
 // 4. THE LEDGER'S WORD FOR IT
