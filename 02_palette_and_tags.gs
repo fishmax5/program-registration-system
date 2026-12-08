@@ -632,6 +632,27 @@ const WAITLIST_ONLY_COLUMN_VALUE = true;
 const ASSISTANCE_TAG = 'Personalized Assistance';
 
 /**
+ * APPOINTMENT PROGRAMS THAT TAKE WALK-INS AT THE DOOR (Dec 2026). Every other
+ * appointment program refuses an unbooked person at the door (see
+ * walkInSignIn()), because a slot is a chair at a time. Computer Tech Support
+ * is the exception Max chose: Jim Mullahy kept arriving without a booking, the
+ * tablet told him "Signed in", and nothing was written. A walk-in here is
+ * recorded as attended with the session's own span, never a slot, so it takes
+ * no chair from anyone booked through the form.
+ *
+ * Matched on the start of the title, because the calendar names the program
+ * with its leader ("Computer Tech Support with Kathy Williams", "Computer Tech
+ * Support w/ Gerry Hebert"). Add a title here to let another one in.
+ */
+const DOOR_WALK_IN_APPOINTMENT_TITLES = ['Computer Tech Support'];
+
+/** True when an appointment program with this title takes unbooked walk-ins at the door. */
+function appointmentTakesDoorWalkIns(title) {
+  const t = String(title || '').trim().toLowerCase();
+  return !!t && DOOR_WALK_IN_APPOINTMENT_TITLES.some(p => t.indexOf(p.toLowerCase()) === 0);
+}
+
+/**
  * SIGNING — the [Signing] tag. A drop-in SESSION attached to a program of the
  * same title: open hours where the program's own clients come back (a will
  * signed, a document collected) and nobody registers. Generic — any program

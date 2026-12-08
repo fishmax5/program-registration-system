@@ -216,6 +216,10 @@ function readWalkInDay(location, dateKeyOverride) {
         // booked from here. See the section note.
         byAppointment: map['Personalized_Assistance'] !== undefined &&
           isAssistanceColumnValue(row[map['Personalized_Assistance']]),
+        // An appointment program that still takes an unbooked walk-in at the
+        // door (DOOR_WALK_IN_APPOINTMENT_TITLES). Means nothing without
+        // byAppointment.
+        walkIns: appointmentTakesDoorWalkIns(title),
         // A drop-in with no form. Signing in is still worth recording — that
         // is the only attendance number one of these will ever have.
         noRegistration: map['No_Registration'] !== undefined &&
@@ -755,7 +759,9 @@ function walkInSignIn(payload) {
     // An appointment is a chair at a time (see ASSISTANCE_TAG), and choosing
     // one is a conversation about which times are left. The page shows the
     // program so nobody thinks it is missing, and hands the booking to staff.
-    if (!already && program.byAppointment) {
+    // Unless it takes walk-ins (DOOR_WALK_IN_APPOINTMENT_TITLES): then the
+    // person is written in as attended with no slot, like any walk-in.
+    if (!already && program.byAppointment && !program.walkIns) {
       lines.push(`⚠️ ${program.title} is booked by appointment — see a staff member to make one. ` +
         'Nothing was added for it.');
       return;
