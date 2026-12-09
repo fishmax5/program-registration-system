@@ -395,22 +395,38 @@ const generic = g.listsRequest(JSON.stringify({ name: 'Somebody', email: 'Some@B
 assert.ok(generic.ok);
 const stranger = g.listsRequest(JSON.stringify({ name: 'Jane Doe', email: 'jane.doe@gmail.com', groups: ['interest-exercise@nhsc.org'] }));
 assert.strictEqual(stranger.message, generic.message, 'the same answer whoever it is — the roll is never revealed');
-assert.strictEqual(sent.length, 2);
-assert.ok(!/Member_Roll|on the roll/i.test(sent[1].body));
-assert.strictEqual(g.listsRequest(JSON.stringify({ name: 'Jane', email: 'jane.doe@gmail.com', groups: ['interest-art@nhsc.org'] })).ok, true);
-assert.strictEqual(sent.length, 2, 'one confirmation per address per day');
-const link = /c=([^&]+)&t=([0-9a-f]+)/.exec(sent[1].body);
+assert.ok(!/Member_Roll|on the roll/i.test(stranger.message));
+assert.strictEqual(sent.length, 0, 'no confirmation email is sent (Max, Dec 2026)');
+const added2 = g.requests().filter(r => r.Group === 'interest-exercise@nhsc.org' && r.Email === 'jane.doe@gmail.com');
+assert.strictEqual(added2.length, 1, 'added at once');
+assert.strictEqual(added2[0].Status, 'Approved', 'born Approved');
+assert.strictEqual(added2[0].Source, 'self-serve');
+assert.strictEqual(added2[0].Name, 'Jane Doe', 'matched to the roll on the server');
+const somebody = g.requests().filter(r => r.Email === 'some@body.com');
+assert.strictEqual(somebody.length, 1);
+assert.ok(/Not found on Member_Roll/.test(somebody[0].Notes), 'staff can see who was not on the roll');
 const before2 = g.requests().length;
+assert.strictEqual(g.listsRequest(JSON.stringify({ name: 'Jane', email: 'jane.doe@gmail.com', groups: ['interest-exercise@nhsc.org'] })).ok, true);
+assert.strictEqual(g.requests().length, before2, 'asking twice adds nobody twice');
+assert.strictEqual(g.listsRequest(JSON.stringify({ name: 'Somebody', email: 'some@body.com', groups: ['interest-movies@nhsc.org'] })).ok, true);
+assert.strictEqual(g.requests().length, before2 + 1, 'a second list the same day is added');
+assert.strictEqual(g.listsRequest(JSON.stringify({ name: 'Jane', email: 'not-an-email', groups: ['interest-art@nhsc.org'] })).ok, false);
+assert.strictEqual(g.listsRequest(JSON.stringify({ name: 'Jane', email: 'jane.doe@gmail.com', groups: ['nope@nhsc.org'] })).ok, false, 'only real lists');
+
+// A confirmation link already in somebody's inbox still works, once.
+const pendingId = 'oldlink1';
+docProps.EMAIL_GROUPS_LIST_CONFIRM_V1 = JSON.stringify({ [pendingId]: { n: 'Old Asker', e: 'old.asker@gmail.com', g: ['interest-movies@nhsc.org'], at: Date.now() } });
+const tok = vm.runInContext(`groupListToken_(${JSON.stringify(pendingId)})`, sandbox);
+const link = [null, pendingId, tok];
+const before3 = g.requests().length;
 const ctx = g.listsCtx({ c: link[1], t: link[2] });
 assert.strictEqual(ctx.valid, true);
-assert.strictEqual(g.requests().length, before2, 'opening the link adds nobody');
+assert.strictEqual(g.requests().length, before3, 'opening the link adds nobody');
 assert.strictEqual(g.listsConfirm(link[1], 'f'.repeat(40)).ok, false, 'a forged token is refused');
 assert.strictEqual(g.listsConfirm(link[1], link[2]).ok, true);
-const added2 = g.requests().filter(r => r.Group === 'interest-exercise@nhsc.org' && r.Email === 'jane.doe@gmail.com');
-assert.strictEqual(added2.length, 1);
-assert.strictEqual(added2[0].Status, 'Approved', 'born Approved once confirmed');
-assert.strictEqual(added2[0].Name, 'Jane Doe', 'matched to the roll on the server');
+assert.strictEqual(g.requests().filter(r => r.Email === 'old.asker@gmail.com' && r.Status === 'Approved').length, 1);
 assert.strictEqual(g.listsConfirm(link[1], link[2]).ok, false, 'a link works once');
+assert.strictEqual(sent.length, 0, 'and still nothing is mailed');
 
 // The page is routed, and its script compiles with a hostile name inside.
 const route = g.DOOR_ROUTES.find(r => r.id === 'lists');

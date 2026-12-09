@@ -223,6 +223,15 @@ ok('the address the script reports is stripped before any link is built from it'
   withUrl('https://script.google.com/a/newhorizonsseniorcenter.org/macros/s/AKfy123/exec',
     () => sandbox.checkInPageUrl({ location: 'Ashbridge', mode: 'session' })) ===
   'https://script.google.com/macros/s/AKfy123/exec?location=Ashbridge&mode=session');
+// ...and where an address saved BEFORE the strip learnt the /a/macros/<domain>/
+// spelling is read back. That stale property is what every emailed link was
+// built from — the email-lists confirmation a member signed into their own
+// Gmail could not open (Dec 2026).
+savedWebAppUrl = 'https://script.google.com/a/macros/newhorizonsseniorcenter.org/s/AKfy123/exec';
+ok('a stale domain-scoped SAVED address is read back in the form that opens for everyone',
+  sandbox.checkInPageUrl({ mode: 'lists', params: { c: 'abc', t: 'def' } }) ===
+  'https://script.google.com/macros/s/AKfy123/exec?mode=lists&c=abc&t=def');
+savedWebAppUrl = null;
 // ...and where one is PASTED, since a signed-in staff member copying out of
 // their own browser bar copies exactly the spelling that fails.
 ok('a pasted /a/<domain>/ address is saved in the form that opens for everyone',
