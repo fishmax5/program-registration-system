@@ -194,10 +194,11 @@ defineLazyGlobal_('DOOR_ROUTES', () => [
     mode: 'lists',
     title: 'Email Lists',
     // THE SELF-SERVE INTEREST LISTS (99zzh). Opened by a member, so no PIN and
-    // no ?location=. It writes nothing on a GET: the first page's button asks
-    // for a confirmation email, and the confirmation link (?c=&t=) opens a page
-    // whose button does the adding — a mail scanner fetching the link adds
-    // nobody. The roll match happens on the server and is never shown.
+    // no ?location=. It writes nothing on a GET: the page's button adds them
+    // at once (no confirmation email since Dec 2026), and an old confirmation
+    // link (?c=&t=) still opens a page whose button does the adding — a mail
+    // scanner fetching the link adds nobody. The roll match happens on the
+    // server and is never shown.
     match: params => GROUP_LIST_MODES.indexOf(doorRequestedMode_(params)) !== -1,
     build: params => buildGroupListsHtml(groupListsPageContext(params))
   },
@@ -431,11 +432,17 @@ function readCheckInBaseUrl() {
   return readScriptReportedWebAppUrl();
 }
 
-/** What staff pasted, or ''. */
+/**
+ * What staff pasted, or ''. THE /a/macros/<domain>/ SPELLING COMES OFF HERE TOO:
+ * an address saved before stripWebAppDomainSegment() learnt that spelling is
+ * still sitting in the property, and every emailed link (the email-lists
+ * confirmation, the weekly email's links) was built from it, so a member signed
+ * into their own Gmail opened a link that only works for this domain.
+ */
 function readSavedCheckInWebAppUrl() {
   try {
-    return String(PropertiesService.getScriptProperties()
-      .getProperty(CHECK_IN_WEB_APP_URL_PROP_KEY) || '').trim();
+    return stripWebAppDomainSegment(String(PropertiesService.getScriptProperties()
+      .getProperty(CHECK_IN_WEB_APP_URL_PROP_KEY) || '').trim());
   } catch (err) {
     log(`Could not read the saved web app URL (${err}).`);
     return '';

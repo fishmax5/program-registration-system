@@ -97,10 +97,10 @@
 // THE SELF-SERVE PAGE (`?mode=lists`) takes a name, an email and ticks
 // (`&list=tai-chi` ticks one ahead of time, for a website or email button). The
 // person is matched to Member_Roll ON THE SERVER and the match is never shown
-// (the page says "check your email" whoever you are, so it cannot be used to
-// find out who is a member), and nobody is added until they press the button
-// on the page the confirmation email links to — a GET never confirms, for the
-// same reason 99zzf's link never unsubscribes: mail scanners open every link.
+// (the page gives the same answer whoever you are, so it cannot be used to
+// find out who is a member). Since Dec 2026 pressing the button ADDS them at
+// once — no confirmation email (see groupListsRequest). A confirmation link
+// already sent still works until it expires.
 //
 // SETUP. Needs the AdminDirectory (Admin SDK Directory, directory_v1) and
 // AdminGroupsSettings (groupssettings_v1) advanced services, both in
@@ -172,11 +172,10 @@ const EMAIL_GROUPS_MAX_SLICES = 40;
 const EMAIL_GROUPS_STALE_MS = 60 * 60 * 1000;
 
 const GROUP_LIST_MODES = ['lists', 'email-lists', 'newsletters'];
-/** A confirmation not clicked in this long is dropped. */
+/** A confirmation link (none sent since Dec 2026) not clicked in this long is dropped. */
 const GROUP_LIST_CONFIRM_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-/** The public page can send at most this many confirmations a day, and one per address. */
+/** The public page takes at most this many sign-ups a day (it adds people at once). */
 const GROUP_LIST_MAX_SENDS_PER_DAY = 60;
-const GROUP_LIST_MAIL_RESERVE = 25;
 
 // --- small pure helpers ----------------------------------------------------
 
@@ -1056,7 +1055,7 @@ function applyInterestAnswer(args) {
   });
   const rows = a.groups.map(normalizeGroupEmail_).filter(g => valid[g] && !have[g]).map(g => newGroupRequest_({
     Name: name, Email: email, Group: g, Source: source, Status: 'Approved',
-    Approved_By: source === GROUP_REQUEST_SOURCES.SELF_SERVE ? 'self-serve (confirmed by email)' : 'asked at the door',
+    Approved_By: source === GROUP_REQUEST_SOURCES.SELF_SERVE ? 'self-serve (lists page)' : 'asked at the door',
     Approve: true, Notes: a.note || ''
   }));
   appendRowsToTab_(SHEET_NAMES.GROUP_REQUESTS, HEADERS.Group_Requests, rows);
@@ -1234,7 +1233,6 @@ function applyGroupChangesDaily() {
   if (!automationGateAllows('Apply Group Changes', true)) return null;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   if (!ss || !ss.getSheetByName(SHEET_NAMES.GROUP_REQUESTS)) return null;
-  try { resendHeldGroupListConfirmations_(); } catch (err) { log(`ℹ️ ${err}`); }
   try { proposeClassGroupRequests(); } catch (err) { log(`⚠️ Group proposals failed (${err}).`); }
   return startApplyGroupChanges_({ interactive: false });
 }
@@ -1600,31 +1598,22 @@ function groupListsDailyCount_(bump) {
   return rec.n;
 }
 
-function sendGroupListConfirmation_(id, entry) {
-  const url = checkInPageUrl({ mode: 'lists', params: { c: id, t: groupListToken_(id) } });
-  const labels = {};
-  activeInterestGroups_().forEach(l => { labels[l.group] = l.label; });
-  const body = [
-    `Hello ${entry.n},`, '',
-    `Somebody asked for this address to get news about: ${(entry.g || []).map(g => labels[g] || g).join(', ')}.`,
-    '', 'To confirm, open this link and press the button:', url, '',
-    'If this was not you, ignore this email and nothing will happen.'
-  ].join('\n');
-  return sendRationedEmail({
-    to: entry.e,
-    subject: `Please confirm your email lists${typeof CENTER_NAME === 'string' && CENTER_NAME ? ' — ' + CENTER_NAME : ''}`,
-    body: body,
-    reserve: GROUP_LIST_MAIL_RESERVE
-  });
-}
-
 /**
- * The page's first call: { name, email, groups }. ALWAYS answers the same
- * thing on success, whoever the person is, so the page cannot be used to learn
- * who is on the roll. Rate-limited per address and per day.
+ * The page's one call: { name, email, groups }. ADDS THEM AT ONCE, born
+ * Approved, with no confirmation email (Max, Dec 2026). The emailed round trip
+ * it replaced never completed once: the only two confirmations ever sent went
+ * to Gmail users, and the link in them carried the domain-scoped web app
+ * address (see readSavedCheckInWebAppUrl, 60), which a person signed into their
+ * own Google account cannot open. A request for a news list is low stakes, and
+ * staff can set a row to Removed by hand.
+ *
+ * ALWAYS answers the same thing on success, whoever the person is, so the page
+ * cannot be used to learn who is on the roll, and an address already on a list
+ * is not added twice (applyInterestAnswer skips it). Capped per day, so a
+ * script hammering the page cannot fill the tab.
  */
 function groupListsRequest(payload) {
-  const generic = { ok: true, message: 'Thank you. Check your email and press the link in it to confirm.' };
+  const generic = { ok: true, message: 'Thank you — you are on the list.' };
   try {
     const args = typeof payload === 'string' ? JSON.parse(payload) : (payload || {});
     const name = String(args.name || '').trim().slice(0, 80);
@@ -1635,21 +1624,18 @@ function groupListsRequest(payload) {
     activeInterestGroups_().forEach(l => { valid[l.group] = true; });
     const groups = (Array.isArray(args.groups) ? args.groups : []).map(normalizeGroupEmail_).filter(g => valid[g]);
     if (!groups.length) return { ok: false, message: 'Please tick at least one list.' };
-
-    const pending = readGroupListPending_();
-    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
-    if (Object.keys(pending).some(id => pending[id].e === email && pending[id].at > dayAgo)) return generic;
     if (groupListsDailyCount_(false) >= GROUP_LIST_MAX_SENDS_PER_DAY) {
-      log('⚠️ The email-lists page hit its daily confirmation limit.');
+      log('⚠️ The email-lists page hit its daily sign-up limit.');
       return { ok: false, message: 'We cannot take more requests today. Please try again tomorrow.' };
     }
-    const id = Utilities.getUuid().replace(/-/g, '').slice(0, 20);
-    const entry = { n: name, e: email, g: groups, m: matchMemberForLists_(name, email), at: Date.now(), sent: false };
-    const sent = sendGroupListConfirmation_(id, entry);
-    entry.sent = sent.status === 'sent' || sent.status === 'paused';
-    pending[id] = entry;
-    writeGroupListPending_(pending);
-    if (entry.sent) groupListsDailyCount_(true);
+    const member = matchMemberForLists_(name, email);
+    const res = withScriptLock(DESK_LOCK_WAIT_MS, () => applyInterestAnswer({
+      name: member || name, email: email, groups: groups, source: GROUP_REQUEST_SOURCES.SELF_SERVE,
+      note: member ? 'Matched to Member_Roll.' : 'Not found on Member_Roll.'
+    }), null);
+    if (!res) return { ok: false, message: 'We are busy for a moment. Please press the button again.' };
+    if (!res.ok) return { ok: false, message: 'Something went wrong. Please try again.' };
+    groupListsDailyCount_(true);
     return generic;
   } catch (err) {
     log(`⚠️ groupListsRequest failed (${err}).`);
@@ -1657,7 +1643,11 @@ function groupListsRequest(payload) {
   }
 }
 
-/** The confirmation page's button. Adds them, born Approved. */
+/**
+ * The confirmation page's button. Adds them, born Approved. No confirmation
+ * is SENT any more (see groupListsRequest); this stays so a link already in
+ * somebody's inbox still works until it expires.
+ */
 function groupListsConfirm(id, token) {
   try {
     const key = String(id || '').trim();
@@ -1677,18 +1667,6 @@ function groupListsConfirm(id, token) {
     log(`⚠️ groupListsConfirm failed (${err}).`);
     return { ok: false, message: 'Something went wrong. Please try again.' };
   }
-}
-
-/** A confirmation held by quiet hours or the quota goes out on the next daily pass. */
-function resendHeldGroupListConfirmations_() {
-  const pending = readGroupListPending_();
-  let changed = false;
-  Object.keys(pending).forEach(id => {
-    if (pending[id].sent) return;
-    const res = sendGroupListConfirmation_(id, pending[id]);
-    if (res.status === 'sent' || res.status === 'paused') { pending[id].sent = true; changed = true; }
-  });
-  if (changed) writeGroupListPending_(pending);
 }
 
 function buildGroupListsHtml(context) {
@@ -1748,7 +1726,7 @@ function buildGroupListsHtml(context) {
       b.disabled = true; b.textContent = 'One moment…';
       google.script.run
         .withSuccessHandler(function (r) { if (r.ok) done(r.message); else { b.disabled = false; b.textContent = 'Yes, add me'; m.appendChild(el('p', r.message, 'msg')); } })
-        .withFailureHandler(function () { b.disabled = false; b.textContent = 'Yes, add me'; })
+        .withFailureHandler(function () { b.disabled = false; b.textContent = 'Yes, add me'; m.appendChild(el('p', 'Something went wrong. Please press the button again in a moment.', 'msg')); })
         .groupListsConfirm(CTX.id, CTX.token);
     };
     m.appendChild(b);
@@ -1757,7 +1735,7 @@ function buildGroupListsHtml(context) {
     m.textContent = '';
     m.appendChild(el('h1', 'Get news by email' + (CTX.centerName ? ' from ' + CTX.centerName : '')));
     if (!CTX.lists.length) { m.appendChild(el('p', 'There are no email lists to join right now.')); return; }
-    m.appendChild(el('p', 'Choose what you would like to hear about. We will email you a link to confirm.'));
+    m.appendChild(el('p', 'Choose what you would like to hear about. We will add you right away.'));
     const nameBox = el('label', 'Your name', 'box'); const name = document.createElement('input'); name.type = 'text';
     name.autocomplete = 'name'; nameBox.appendChild(name); m.appendChild(nameBox);
     const emailBox = el('label', 'Your email', 'box'); const email = document.createElement('input'); email.type = 'email';
@@ -1768,7 +1746,7 @@ function buildGroupListsHtml(context) {
       cb.value = l.group; cb.checked = (CTX.preselected || []).indexOf(l.group) !== -1; row.appendChild(cb); row.appendChild(el('span', l.label)); m.appendChild(row); ticks.push(cb);
     });
     const msg = el('p', '', 'msg');
-    const b = el('button', 'Send me the confirmation');
+    const b = el('button', 'Add me to these lists');
     b.onclick = function () {
       b.disabled = true; msg.textContent = '';
       google.script.run
