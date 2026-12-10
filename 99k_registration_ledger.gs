@@ -152,10 +152,11 @@ const LEDGER_ENTRY_SOURCES = Object.freeze(Object.keys(LEDGER_SOURCES).map(k => 
 /**
  * Payload keys that are the ENTRY's own vocabulary rather than a column of
  * All_Registrants: the session a `moved` came from, the id a `merged`
- * absorbed, the id a `superseded` was replaced by. Everything else in a
+ * absorbed (and the name it was spelled under, `absorbedName`, which the
+ * leader alert's reasons read — 99zzr), the id a `superseded` was replaced by. Everything else in a
  * Payload is a header name and is assigned onto the row.
  */
-const LEDGER_PAYLOAD_RESERVED_KEYS = Object.freeze(['from', 'absorbed', 'by']);
+const LEDGER_PAYLOAD_RESERVED_KEYS = Object.freeze(['from', 'absorbed', 'absorbedName', 'by']);
 
 /**
  * The statuses a dead registration leaves behind, for a fold that has to say
