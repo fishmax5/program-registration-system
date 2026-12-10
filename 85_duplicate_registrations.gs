@@ -459,6 +459,7 @@ function collapseDuplicateRegistrationGroupsInternal(wanted, mealMode) {
     rows.forEach(row => {
       if (row === kept) return;
       const absorbedId = ledgerIdForRegistrantRow(row, map);
+      const absorbedName = String(row[map['Name']] || '').trim();
       mergeRegistrantRow(kept, row, map, mode);
       // THE ARITHMETIC IS THE ENTRY'S, not something the replay works out
       // later (§2, row 7). By the time anybody folds this the two rows cannot
@@ -474,7 +475,11 @@ function collapseDuplicateRegistrationGroupsInternal(wanted, mealMode) {
         name: kept[map['Name']],
         personType: kept[map['Person_Type']],
         partyId: map['Party_ID'] === undefined ? '' : kept[map['Party_ID']],
-        payload: Object.assign({ absorbed: absorbedId }, ledgerPayloadFromRow(kept, map)),
+        // `absorbedName` is the spelling that disappears from the roster, so
+        // a leader's alert can say that line was a duplicate (99zzr) rather
+        // than a dropout: the entry itself is filed under the survivor's name.
+        payload: Object.assign({ absorbed: absorbedId, absorbedName: absorbedName },
+          ledgerPayloadFromRow(kept, map)),
         note: `Collapsed with ${String(row[map['Name']] || '').trim() || 'a duplicate row'} — ` +
           `meals ${mode === 'add' ? 'added together' : 'taken as the larger of the two'}.`
       }));

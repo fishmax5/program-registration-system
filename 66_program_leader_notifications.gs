@@ -438,8 +438,19 @@ function diffLeaderAlertRosters(previous, current, window) {
 
 // --- what the email says -----------------------------------------------------
 
-/** One change, as the line a person reads. */
+/**
+ * One change, as the line a person reads — with WHY on the end where the
+ * ledger says (`change.reason`, set by attachLeaderAlertReasons(), 99zzr).
+ * A line with no reason reads exactly as it always has.
+ */
 function describeLeaderAlertChange(change) {
+  const line = describeLeaderAlertChangeWhat_(change);
+  const reason = String((change && change.reason) || '').trim();
+  return reason ? `${line} (${reason})` : line;
+}
+
+/** The what of one change, before any reason. */
+function describeLeaderAlertChangeWhat_(change) {
   const party = change.partySize > 1 ? ` (party of ${change.partySize})` : '';
   const name = titleCaseLeaderAlertName(change.name);
   switch (change.kind) {
@@ -618,6 +629,12 @@ function notifyProgramLeadersOfRosterChanges(sessionRows, registrantRows) {
     }
     diffs[diffKey] = diffLeaderAlertRosters(baseline, rosters[program.key] || {}, window);
   }));
+
+  // WHY each line changed, from the registration ledger (99zzr): a duplicate
+  // cleaned up by the office must not read as somebody dropping out. Reads the
+  // ledger only when there is something to explain, and never throws — a line
+  // the ledger cannot explain keeps the words it always had.
+  attachLeaderAlertReasons(diffs, sessionRows);
 
   // A program on a SHARED waitlist whose digest is on (99zzq) has its waitlist
   // told once a day in a list of its own, so its waitlist lines are left out
