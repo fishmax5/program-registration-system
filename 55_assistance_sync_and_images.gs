@@ -1670,7 +1670,14 @@ function pushProgramQuestionsToForms(options) {
     if (wanted.length === 0 && !everApplied) return;
     try {
       const form = openFormCached(formId);
-      let n = syncCustomQuestionsOnForm(form, context, wanted);
+      // FORCED: this is the one place somebody asks for the forms to be
+      // checked, so the stored fingerprint is not trusted to mean the form
+      // matches. It can be saved by a run that wrote nothing — before a
+      // changed choice list could be edited in place, every pass recorded the
+      // new list and left the old one on the form — and a press of this menu
+      // item is how that is put right. Nothing is rewritten that already
+      // matches (refreshCustomQuestionItem_ compares first).
+      let n = syncCustomQuestionsOnForm(form, context, wanted, { force: true });
       // THE DESCRIPTION ROWS ARE NOT ITEMS, and this menu item used to push
       // only items. syncCustomQuestionsOnForm() filters every "Form
       // description" row out (they belong above the first question, not among

@@ -107,7 +107,18 @@ function syncCustomQuestionsOnForm(form, context, specs, options) {
     // form, once. See imageGoesAtTheTop().
     const wantedCopies = imageGoesAtTheTop(spec.kind) ? 1 : Math.max(1, anchors.length);
     const existing = items.filter(it => it.getTitle() === spec.title);
-    if (existing.length === wantedCopies) return; // already on every page it belongs on
+    if (existing.length === wantedCopies) {
+      // ALREADY ON EVERY PAGE IT BELONGS ON, so it is EDITED IN PLACE, never
+      // re-placed. Re-placing (delete and add) was the only way this used to
+      // reach a changed choice list, and it never ran here: a row whose title
+      // stayed the same and whose choices changed was skipped, so the form
+      // kept offering the old choices however often the tab was pushed. And
+      // deleting is the wrong tool once people have answered: answers are
+      // read back off the live form by title (getCustomAnswersResponse()), so
+      // a deleted question takes every answer already given to it with it.
+      existing.forEach(it => { changed += refreshCustomQuestionItem_(it, spec, formId); });
+      return;
+    }
 
     // ALL OR NOTHING PER QUESTION. A partial set — on one branch page but not
     // the other — cannot be repaired by adding the difference, because there
@@ -155,6 +166,41 @@ function syncCustomQuestionsOnForm(form, context, specs, options) {
     log(`Program questions: ${changed} item change(s) on form ${formId}.`);
   }
   return changed;
+}
+
+/**
+ * Brings one question that is already on the form into line with its row:
+ * the choice list (dropdown, checkbox, multiple choice) and the help text.
+ * Returns 1 if it wrote anything, 0 if not.
+ *
+ * Answers already given are untouched — Forms keeps a response's value even
+ * when the choice it picked is later taken off the list. Only the choices and
+ * the help text are compared: a row whose TYPE changed cannot be edited into
+ * the new type, and is left as it is rather than deleted along with its
+ * answers.
+ */
+function refreshCustomQuestionItem_(item, spec, formId) {
+  try {
+    let wrote = false;
+    const caster = { LIST: 'asListItem', CHECKBOX: 'asCheckboxItem',
+      MULTIPLE_CHOICE: 'asMultipleChoiceItem' }[spec.kind];
+    const wantedChoices = spec.choices || [];
+    if (caster && wantedChoices.length > 0 && String(item.getType()) === spec.kind) {
+      const typed = item[caster]();
+      const current = (typed.getChoices() || []).map(c => c.getValue());
+      const same = current.length === wantedChoices.length &&
+        current.every((v, i) => v === wantedChoices[i]);
+      if (!same) { typed.setChoiceValues(wantedChoices); wrote = true; }
+    }
+    if (!questionTypeIsImage(spec.kind) && String(item.getHelpText() || '') !== String(spec.help || '')) {
+      item.setHelpText(spec.help || '');
+      wrote = true;
+    }
+    return wrote ? 1 : 0;
+  } catch (err) {
+    log(`Could not update the question "${spec.title}" on form ${formId} (${err}) — left as it was.`);
+    return 0;
+  }
 }
 
 /** Builds one custom question item on `form` (appended at the end; the caller positions it). */

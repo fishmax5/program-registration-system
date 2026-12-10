@@ -343,5 +343,34 @@ function everyRoute(form) {
       ['Thu Mar 5 — 10:00 AM', 'Thu Mar 5 — 10:30 AM']), 0);
 }
 
+// --- a changed choice list reaches a question already on the form ----------
+// It used to be skipped: same title, right number of copies, nothing to do —
+// so the form kept the old choices. And it must be edited IN PLACE, because
+// answers are read back off the live form by title, and a deleted question
+// takes every answer already given to it with it.
+{
+  const form = fakeForm(`FORM_choices_${++builtForms}`);
+  sandbox.addTemplateItemsToForm(form);
+  const context = baseCtx();
+  sandbox.syncSessionCountShapeOnForm(form, context);
+  const MEAL = 'Your Meal Choice';
+  const spec = choices => [{ title: MEAL, kind: 'LIST', required: true, help: 'Pick one.', choices }];
+  sandbox.syncCustomQuestionsOnForm(form, context, spec(['Chicken and Pasta', 'Vegetarian Option']), {});
+  const before = form.getItems().filter(it => it.getTitle() === MEAL);
+  const idsBefore = before.map(it => it.getId());
+  const changed = sandbox.syncCustomQuestionsOnForm(form, context,
+    spec(['Chicken and Pasta', 'Vegetarian Option', 'Not having lunch, just the concert']), {});
+  const after = form.getItems().filter(it => it.getTitle() === MEAL);
+  check('changed choices: the same questions are kept, not re-added',
+    after.map(it => it.getId()), idsBefore);
+  check('changed choices: every copy offers the new list',
+    after.map(it => it.getChoices().map(c => c.getValue()).join('/')),
+    idsBefore.map(() => 'Chicken and Pasta/Vegetarian Option/Not having lunch, just the concert'));
+  check('changed choices: each copy counts as one change', changed, idsBefore.length);
+  const again = sandbox.syncCustomQuestionsOnForm(form, context,
+    spec(['Chicken and Pasta', 'Vegetarian Option', 'Not having lunch, just the concert']), { force: true });
+  check('changed choices: a second push with nothing new writes nothing', again, 0);
+}
+
 console.log(failures === 0 ? '\nAll form routing checks passed.' : `\n${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);
