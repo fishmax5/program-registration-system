@@ -185,8 +185,15 @@ function refreshCustomQuestionItem_(item, spec, formId) {
     const caster = { LIST: 'asListItem', CHECKBOX: 'asCheckboxItem',
       MULTIPLE_CHOICE: 'asMultipleChoiceItem' }[spec.kind];
     const wantedChoices = spec.choices || [];
-    if (caster && wantedChoices.length > 0 && String(item.getType()) === spec.kind) {
-      const typed = item[caster]();
+    // THE CAST IS THE TYPE CHECK. Apps Script throws on asListItem() for an
+    // item that is not a dropdown, which is exactly "the row's type changed,
+    // leave it alone". Comparing getType() as a string was not reliable: it is
+    // an enum, not the word on the tab.
+    let typed = null;
+    if (caster && wantedChoices.length > 0) {
+      try { typed = item[caster](); } catch (castErr) { typed = null; }
+    }
+    if (typed) {
       const current = (typed.getChoices() || []).map(c => c.getValue());
       const same = current.length === wantedChoices.length &&
         current.every((v, i) => v === wantedChoices[i]);
