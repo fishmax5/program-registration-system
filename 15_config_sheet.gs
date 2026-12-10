@@ -676,9 +676,16 @@ function getCalendarInviteMode() {
   return mode;
 }
 
-/** True when registrants should be added to their session's calendar event as guests. */
+/**
+ * Always false (December 2026). Program calendars are public and embedded on
+ * the website, and a guest on one of their events is a member's name and
+ * address on a public page, so NOTHING in this workbook adds a guest to a
+ * calendar event any more, whatever Config's Invite_Registrants cell or a
+ * program's Add_Guest_To_Calendar tick says. Registrants hear about their
+ * sessions from the weekly email (70) instead. See the banner on 33.
+ */
 function shouldInviteRegistrants() {
-  return getCalendarInviteMode() === CALENDAR_INVITE_OPTIONS.INVITE;
+  return false;
 }
 
 /**

@@ -1,6 +1,21 @@
 // ============================================================================
-// 5b. CALENDAR INVITATIONS  (registrants -> guests on the real calendar event)
+// 5b. CALENDAR INVITATIONS  (RETIRED December 2026: no event ever gets a guest)
 // ============================================================================
+//
+// RETIRED. The program calendars are public and embedded on the website, so a
+// guest on one of their events is a member's name and email address that
+// anybody can read. The rule now is that NO program event carries guests,
+// ever, and this workbook never adds one:
+//   • shouldInviteRegistrants() (15) is always false, so the hourly pass below
+//     and the menu's picker do nothing whatever Config or Program_Settings say;
+//   • changeEventGuestsQuietly_() refuses every ADD and only ever removes;
+//   • moving a date to the other calendar (99zy) copies no guests across.
+// Registrants hear about their sessions from the weekly email (70). The
+// removal sweeps further down stay, because they are how guests already on
+// events are taken off without Google emailing anybody.
+//
+// What follows is the history of the step, kept because the removal sweeps
+// and the quiet-edit helpers still lean on it.
 //
 // A registration lands in this workbook, which is not where the person who
 // made it looks. This step closes that gap: anyone who signs up is added as a
@@ -307,8 +322,8 @@ function showCalendarInviteDialog() {
     return;
   }
   if (!shouldInviteRegistrants()) {
-    toastIfPossible(`Calendar invitations are switched off — set "Invite_Registrants" to ` +
-      `"${CALENDAR_INVITE_OPTIONS.INVITE}" on the ${SHEET_NAMES.CONFIG} tab first.`);
+    toastIfPossible('Registrants are no longer added as guests on calendar events — the program ' +
+      'calendars are public, so no event carries guests. The weekly email tells registrants instead.');
     return;
   }
   const sessions = listInvitableSessions();
@@ -459,7 +474,7 @@ function buildCalendarInviteHtml(sessions) {
  */
 function inviteRegistrantsForSessions(eventIds) {
   if (!shouldInviteRegistrants()) {
-    return `⚠️ Calendar invitations are switched off on the ${SHEET_NAMES.CONFIG} tab.`;
+    return '⚠️ Registrants are no longer added as guests on calendar events (the program calendars are public).';
   }
   const wanted = new Set((eventIds || []).map(id => String(id || '').trim()).filter(Boolean));
   if (wanted.size === 0) return '⚠️ No sessions were selected.';
@@ -1061,6 +1076,15 @@ function findApiEventForCalendarEvent_(calendarId, event) {
  * is opened from a Google calendar, which is why the weekly email exists.
  */
 function changeEventGuestsQuietly_(event, add, remove) {
+  // NOBODY IS EVER ADDED (December 2026): the program calendars are public, so
+  // a guest is a member's address on a public page. A caller still passing
+  // addresses to add has them ignored, and the log says so; removals still run.
+  if ((add || []).length > 0) {
+    log(`⚠️ Refused to add ${add.length} guest(s) to "${safeEventTitle_(event)}" — ` +
+      `no calendar event may carry guests.`);
+    add = [];
+  }
+  if ((remove || []).length === 0) return true;
   try {
     const calendarId = event.getOriginalCalendarId();
     const api = calendarId ? findApiEventForCalendarEvent_(calendarId, event) : null;

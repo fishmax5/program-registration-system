@@ -106,8 +106,10 @@ const instance = { id: 'abc_20261201T153000Z', summary: 'Intro to Tai Chi', star
   sandbox.Calendar.Events.patch = saved;
 }
 
-// 6. Guests added and removed in ONE quiet patch: existing guests kept with
-//    their replies, the removed one gone, nobody emailed, list hidden.
+// 6. NOBODY IS EVER ADDED (Dec 2026: the program calendars are public). An add
+//    is ignored; a removal in the same call still goes through, in ONE quiet
+//    patch: existing guests kept with their replies, the removed one gone,
+//    nobody emailed, list hidden.
 {
   patches.length = 0;
   listItems = [Object.assign({}, instance, { attendees: [
@@ -118,32 +120,45 @@ const instance = { id: 'abc_20261201T153000Z', summary: 'Intro to Tai Chi', star
   assert.strictEqual(sandbox.changeEventGuestsQuietly_(ev, ['new@example.com', 'keep@example.com'], ['GONE@example.com']), true);
   assert.strictEqual(patches.length, 1);
   assert.strictEqual(JSON.stringify(patches[0].resource.attendees),
-    JSON.stringify([{ email: 'Keep@example.com', responseStatus: 'accepted' }, { email: 'new@example.com' }]));
+    JSON.stringify([{ email: 'Keep@example.com', responseStatus: 'accepted' }]));
   assert.strictEqual(patches[0].resource.guestsCanSeeOtherGuests, false);
   assert.strictEqual(patches[0].options.sendUpdates, 'none');
   assert.strictEqual(patches[0].eventId, instance.id);
 }
 
-// 7. No API copy: nothing changes, and there is NO fallback to addGuest.
+// 7. An add on its own touches nothing at all — no patch, no addGuest.
 {
-  patches.length = 0; listItems = [];
+  patches.length = 0; listItems = [instance];
   const ev = fakeEvent([]);
   let called = false;
   ev.addGuest = () => { called = true; };
-  assert.strictEqual(sandbox.changeEventGuestsQuietly_(ev, ['new@example.com'], []), false);
+  sandbox.changeEventGuestsQuietly_(ev, ['new@example.com'], []);
   assert.strictEqual(called, false);
   assert.strictEqual(patches.length, 0);
 }
 
-// 8. An all-day event is matched on its date.
+// 8. No API copy: a removal changes nothing, and there is NO fallback to
+//    removeGuest (which emails a cancellation).
+{
+  patches.length = 0; listItems = [];
+  const ev = fakeEvent(['gone@example.com']);
+  let called = false;
+  ev.removeGuest = () => { called = true; };
+  assert.strictEqual(sandbox.changeEventGuestsQuietly_(ev, [], ['gone@example.com']), false);
+  assert.strictEqual(called, false);
+  assert.strictEqual(patches.length, 0);
+}
+
+// 8b. An all-day event is matched on its date.
 {
   patches.length = 0;
-  listItems = [{ id: 'day1', summary: 'Intro to Tai Chi', start: { date: '2026-12-01' } }];
-  const ev = fakeEvent([]);
+  listItems = [{ id: 'day1', summary: 'Intro to Tai Chi', start: { date: '2026-12-01' }, attendees: [{ email: 'gone@example.com' }] }];
+  const ev = fakeEvent(['gone@example.com']);
   ev.isAllDayEvent = () => true;
   ev.getStartTime = () => new Date(2026, 11, 1);
-  assert.strictEqual(sandbox.changeEventGuestsQuietly_(ev, ['new@example.com'], []), true);
+  assert.strictEqual(sandbox.changeEventGuestsQuietly_(ev, [], ['gone@example.com']), true);
   assert.strictEqual(patches[0].eventId, 'day1');
+  assert.strictEqual(JSON.stringify(patches[0].resource.attendees), '[]');
 }
 
 // 9. Deleting an event with guests sends no cancellation.

@@ -299,12 +299,19 @@ function relocateMoveCalendarEvent_(fromCalendarId, toCalendarId, event) {
   if (!api) throw new Error('could not tell this date from the rest of its series');
   if (!api.recurringEventId) {
     Calendar.Events.move(fromCalendarId, api.id, toCalendarId, { sendUpdates: 'none' });
+    // A move keeps the event's guests, and no program event may carry any
+    // (see 33), so they are taken off at the destination — quietly.
+    if (Array.isArray(api.attendees) && api.attendees.length > 0) {
+      Calendar.Events.patch({ attendees: [] }, toCalendarId, api.id, { sendUpdates: 'none' });
+    }
     return;
   }
   const copy = {
     summary: api.summary, description: api.description, location: api.location,
     start: api.start, end: api.end, colorId: api.colorId, transparency: api.transparency,
-    visibility: api.visibility, attendees: api.attendees, reminders: api.reminders
+    visibility: api.visibility, reminders: api.reminders
+    // NO attendees: no program event may carry guests (see 33), so a moved
+    // date arrives with an empty guest list even if the source had one.
   };
   Object.keys(copy).forEach(k => { if (copy[k] === undefined) delete copy[k]; });
   const inserted = Calendar.Events.insert(copy, toCalendarId, { sendUpdates: 'none' });
