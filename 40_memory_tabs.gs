@@ -903,8 +903,8 @@ function noteProgramSettingsHeaders_(sheet, headers) {
     Usual_Capacity: 'HOW IT RUNS — the cap to suggest; seeded from the calendar where it agrees.',
     Room_Or_Setup: 'The program\'s usual room — pick from Config\'s Rooms list. A single date that moves rooms is ' +
       'set on the session table\'s Room_Override column. Text that is not on the list is not checked for double-booking.',
-    Add_Guest_To_Calendar: 'Add each registrant as a guest on the real calendar event. Silent: Google sends no ' +
-      'invitation. Registrant email is now one weekly email from Friday 10am covering every program.',
+    Add_Guest_To_Calendar: 'RETIRED (Dec 2026) — does nothing. The program calendars are public, so no event ' +
+      'ever gets guests. Registrant email is one weekly email from Friday 10am covering every program.',
     Confirm_On_Booking: 'RETIRED (Nov 2026) — sends nothing. The weekly email replaced it.',
     Week_Before: 'RETIRED (Nov 2026) — sends nothing. The weekly email replaced it.',
     Day_Before: 'RETIRED (Nov 2026) — sends nothing. The weekly email replaced it.',
