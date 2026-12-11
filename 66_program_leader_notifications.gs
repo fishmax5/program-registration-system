@@ -235,11 +235,29 @@ function leaderAlertBaselineFor(stored, email) {
   return stored.leaders[''] || null;
 }
 
-/** Records what this leader has now been told. */
+/**
+ * The one key in a stored baseline that is not a roster line: the last date
+ * the window reached when this baseline was written. No `|` in it, so it can
+ * never collide with a `dateKey|name` entry. See AGEING IN in the diff.
+ */
+const LEADER_ALERT_SEEN_THROUGH_KEY = '~seen_through';
+
+/** True for a `dateKey|name` roster line, false for the bookkeeping key above. */
+function isLeaderAlertEntryKey_(key) {
+  return String(key || '').indexOf('|') !== -1;
+}
+
+/**
+ * Records what this leader has now been told — and how far forward the window
+ * reached when they were told it, so the next diff can tell a date that has
+ * just come into range from people who have just signed up for it.
+ */
 function setLeaderAlertBaseline(state, key, email, roster, stamp) {
   const stored = state.programs[key] || { at: '', leaders: {} };
   if (!stored.leaders) stored.leaders = {};
-  stored.leaders[String(email || '').toLowerCase()] = roster || {};
+  const baseline = Object.assign({}, roster || {});
+  baseline[LEADER_ALERT_SEEN_THROUGH_KEY] = leaderAlertWindow().to;
+  stored.leaders[String(email || '').toLowerCase()] = baseline;
   if (stamp) stored.at = stamp;
   state.programs[key] = stored;
 }
@@ -388,18 +406,42 @@ function leaderAlertWindow() {
  * reported: it aged out of the roster, it did not leave it. This is the
  * failure the snapshot's key shape exists to make checkable — see THE DIFF in
  * the section header.
+ *
+ * AGEING IN IS NOT JOINING, and it is the same failure at the other end. Every
+ * morning one more date comes into the 60-day window, and everybody already
+ * on it is absent from yesterday's baseline. On 2026-12-11 Tue Feb 9 came into
+ * range for T'ai Chi with Commitment and its leader was told "+ Margaret Marian
+ * — signed up" about a duplicate the office had cancelled the day before (the
+ * eighteen real names on that date were waitlisted, so the shared-waitlist
+ * filter happened to hide them). So a new entry on a date past the baseline's
+ * LEADER_ALERT_SEEN_THROUGH_KEY is part of the new baseline, not news. A
+ * baseline written before that key existed has no such date and is diffed as
+ * it always was; the next write gives it one.
+ *
+ * AND A CANCELLED LINE IS NOBODY ARRIVING OR LEAVING. A new entry that is
+ * already Cancelled has no chair to set out, and a cancelled entry that
+ * vanishes (the office deleting it) was already reported as cancelled when it
+ * happened. Either one read as "+ X — signed up" or "- X — no longer on the
+ * roster", which is the opposite of the truth in the first case.
  */
 function diffLeaderAlertRosters(previous, current, window) {
   const changes = [];
   const before = previous || {};
   const after = current || {};
 
+  const seenThrough = String(before[LEADER_ALERT_SEEN_THROUGH_KEY] || '');
+
   Object.keys(after).forEach(entryKey => {
+    if (!isLeaderAlertEntryKey_(entryKey)) return;
     const now = leaderAlertValueParts(after[entryKey]);
     const name = entryKey.substring(entryKey.indexOf('|') + 1);
     const dateKey = entryKey.substring(0, entryKey.indexOf('|'));
 
     if (before[entryKey] === undefined) {
+      // Came into the window, not onto the roster. See AGEING IN above.
+      if (seenThrough && dateKey > seenThrough) return;
+      // Arrived already cancelled: nobody to tell the leader about.
+      if (now.code === 'C') return;
       changes.push({ kind: 'joined', dateKey, name, to: now.code, partySize: now.partySize });
       return;
     }
@@ -412,11 +454,14 @@ function diffLeaderAlertRosters(previous, current, window) {
   });
 
   Object.keys(before).forEach(entryKey => {
+    if (!isLeaderAlertEntryKey_(entryKey)) return;
     if (after[entryKey] !== undefined) return;
     const dateKey = entryKey.substring(0, entryKey.indexOf('|'));
     // Aged out of the window, not gone from the roster.
     if (dateKey < window.from || dateKey > window.to) return;
     const was = leaderAlertValueParts(before[entryKey]);
+    // Already reported as cancelled when it happened. See above.
+    if (was.code === 'C') return;
     changes.push({
       kind: 'left', dateKey,
       name: entryKey.substring(entryKey.indexOf('|') + 1),
