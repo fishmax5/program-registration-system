@@ -15,7 +15,14 @@
 //      the snapshot (PUBLIC_CALENDAR_INTRO and the CENTER_* constants in
 //      `04`), never typed into this markup, so a changed phone number cannot
 //      be right on a form and wrong here.
-//   2. IT READS BY PROGRAM, NOT BY DATE, AS A GRID. This page was a diary:
+//   2. IT OPENS BY DAY, AND READS BY PROGRAM ON ONE TAP (Dec 2026). The
+//      default is the DAY LIST — a heading per date and one plain row per
+//      session in time order, each row carrying that date's own Sign up —
+//      because "what is on Thursday?" is the question most visitors bring.
+//      Rows are rows, not cards, so a weekly class repeated across a week
+//      costs a line a day rather than a screen. "By program" (the grid
+//      described next) is the other button, and a browser remembers which.
+//      The program grid: this page was a diary:
 //      one card per SESSION under a heading per day, which for a weekly class
 //      was the same four words repeated eight times down a phone screen and
 //      for lunch was a card a day for two months. A program is now ONE TILE
@@ -138,6 +145,10 @@ ${embed ? '' : `  <header>
   </header>
 `}
   <div class="controls">
+    <div class="seg" role="group" aria-label="How to list them">
+      <button type="button" id="lday" onclick="setLayout('day')">By day</button>
+      <button type="button" id="lprogram" onclick="setLayout('program')">By program</button>
+    </div>
     <div class="seg" role="group" aria-label="How far ahead">
       <button type="button" id="r7" onclick="setRange(7)">This week</button>
       <button type="button" id="r31" onclick="setRange(31)">This month</button>
@@ -179,12 +190,15 @@ ${embed ? '' : `  <header>
   // The filter, and the whole of the page's state. Restored from this
   // browser's own storage so somebody who only ever wants Narberth is not
   // asked which building every single time they open the link.
-  var view = { days: 7, location: '', q: '' };
+  // The layout is 'day' (the default since Dec 2026 — dates as headings, every
+  // session under the day it falls on) or 'program' (one tile per program).
+  var view = { days: 7, location: '', q: '', layout: 'day' };
   try {
     var saved = JSON.parse(window.localStorage.getItem(STORE_KEY) || '{}');
     if (saved && typeof saved === 'object') {
       if (saved.days === 0 || saved.days === 7 || saved.days === 31) view.days = saved.days;
       if (typeof saved.location === 'string') view.location = saved.location;
+      if (saved.layout === 'day' || saved.layout === 'program') view.layout = saved.layout;
     }
   } catch (err) { /* private browsing, or nothing stored yet */ }
 
@@ -220,7 +234,7 @@ ${embed ? '' : `  <header>
     if (EMBED.location) return;
     try {
       window.localStorage.setItem(STORE_KEY,
-        JSON.stringify({ days: view.days, location: view.location }));
+        JSON.stringify({ days: view.days, location: view.location, layout: view.layout }));
     } catch (err) { /* private browsing */ }
   }
 
@@ -471,9 +485,9 @@ ${embed ? '' : `  <header>
     // now, including one with no form behind it: its panel is the answer.
     card.setAttribute('role', 'button');
     card.tabIndex = 0;
-    card.setAttribute('aria-expanded', openKey === group.key ? 'true' : 'false');
-    card.setAttribute('aria-controls', detailId(group.key));
-    if (openKey === group.key) card.className += ' is-open';
+    card.setAttribute('aria-expanded', openKey === panelKeyOf(group) ? 'true' : 'false');
+    card.setAttribute('aria-controls', detailId(panelKeyOf(group)));
+    if (openKey === panelKeyOf(group)) card.className += ' is-open';
     card.addEventListener('click', function () { toggleDetails(group, card); });
     card.addEventListener('keydown', function (event) {
       if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
@@ -554,6 +568,13 @@ ${embed ? '' : `  <header>
   // put it away and hand focus back to the tile.
   // --------------------------------------------------------------------
   var openKey = '';
+
+  /**
+   * WHICH PANEL A TILE OR ROW OWNS. A program tile owns its program's panel;
+   * a row in the day list owns a panel of its own, because the same weekly
+   * class is a row under every day it meets and only the row tapped opens.
+   */
+  function panelKeyOf(group) { return group.panelKey || group.key; }
 
   function detailId(key) {
     var h = 0;
@@ -636,9 +657,9 @@ ${embed ? '' : `  <header>
   }
 
   function toggleDetails(group, card) {
-    if (openKey === group.key) { closeDetails(true); return; }
+    if (openKey === panelKeyOf(group)) { closeDetails(true); return; }
     closeDetails(false);
-    openKey = group.key;
+    openKey = panelKeyOf(group);
     card.setAttribute('aria-expanded', 'true');
     card.classList.add('is-open');
     var panel = placeDetail(group, card);
@@ -660,7 +681,7 @@ ${embed ? '' : `  <header>
     var withForm = sessions.filter(function (s) { return !!s.url; });
     var fullDates = sessions.filter(function (s) { return s.state === 'waitlist'; });
     var everyDateFull = withForm.length > 0 && fullDates.length === withForm.length;
-    var id = detailId(group.key);
+    var id = detailId(panelKeyOf(group));
     var colour = locClass(group.location);
 
     var panel = el('section', 'detail full' + (colour ? ' ' + colour : ''));
@@ -766,6 +787,130 @@ ${embed ? '' : `  <header>
     return panel;
   }
 
+  // --------------------------------------------------------------------
+  // THE DAY LIST (Dec 2026) — the page's default way of reading.
+  //
+  // "What is on Thursday?" is the question most people bring, so each day is
+  // a heading with its sessions under it in time order, one plain row each:
+  // the time, the program, the building, and on the right the one thing to
+  // press for THAT date. The row itself opens the same details panel a
+  // program tile does, under the row. The sign-up link on a row is the very
+  // url the tile's date chip carries — no new link, no new route.
+  // --------------------------------------------------------------------
+
+  /** A one-session group, so the tile's own helpers answer for a row. */
+  function rowGroup(s) {
+    var key = s.programKey || (s.title + '|' + s.location);
+    return {
+      key: key, panelKey: key + '@' + s.dateKey, title: s.title, location: s.location,
+      lunch: !!s.lunch, club: !!s.club, appointment: !!s.appointment, sessions: [s]
+    };
+  }
+
+  /** The sessions in view, each day's in time order, as [{ key, label, sessions }]. */
+  function daysFrom(groups) {
+    var wanted = {};
+    groups.forEach(function (g) { g.sessions.forEach(function (s) { wanted[s.id || (s.dateKey + '|' + s.title + '|' + s.time)] = true; }); });
+    var days = [], byKey = {};
+    // SESSIONS is already in date-then-time order (comparePublicSessions_ in
+    // 86), so walking it keeps both orders without a sort here.
+    visible().forEach(function (s) {
+      if (!wanted[s.id || (s.dateKey + '|' + s.title + '|' + s.time)]) return;
+      var day = byKey[s.dateKey];
+      if (!day) {
+        day = byKey[s.dateKey] = { key: s.dateKey, label: s.dayLabel || s.shortLabel, sessions: [] };
+        days.push(day);
+      }
+      day.sessions.push(s);
+    });
+    return days;
+  }
+
+  function dayRowFor(s) {
+    var group = rowGroup(s);
+    var colour = locClass(s.location);
+    var row = el('div', 'drow' + (colour ? ' ' + colour : ''));
+    row.setAttribute('role', 'button');
+    row.tabIndex = 0;
+    row.setAttribute('aria-expanded', openKey === group.panelKey ? 'true' : 'false');
+    row.setAttribute('aria-controls', detailId(group.panelKey));
+    if (openKey === group.panelKey) row.className += ' is-open';
+    row.addEventListener('click', function () { toggleDetails(group, row); });
+    row.addEventListener('keydown', function (event) {
+      if (event.target !== row) return;
+      if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+        event.preventDefault();
+        toggleDetails(group, row);
+      }
+    });
+
+    row.appendChild(el('div', 'dtime', s.time || ''));
+
+    var body = el('div', 'dbody');
+    body.appendChild(el('div', 'name', s.title));
+    var meta = el('div', 'meta');
+    if (s.location) meta.appendChild(tag(s.location, 'where' + (colour ? ' ' + colour : '')));
+    if (s.club) meta.appendChild(tag('Club'));
+    if (s.appointment) meta.appendChild(tag('By appointment'));
+    if (s.state === 'waitlist') meta.appendChild(tag('Full', 'warn'));
+    else if (s.seats) meta.appendChild(tag(s.seats, s.state === 'open' ? 'open' : 'warn'));
+    body.appendChild(meta);
+    row.appendChild(body);
+
+    var act = el('div', 'dact');
+    var words = '';
+    if (s.url) {
+      var full = s.state === 'waitlist';
+      var link = el('a', 'dgo' + (full ? ' warn' : ''), full ? 'Waiting list' : 'Sign up');
+      link.href = s.url;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.setAttribute('aria-label', (full ? 'Join the waiting list for ' : 'Sign up for ')
+        + s.title + ', ' + (s.dayLabel || s.shortLabel) + (s.time ? ', ' + s.time : ''));
+      link.addEventListener('click', function (event) {
+        event.stopPropagation();
+        link.classList.add('opening');
+        window.setTimeout(function () { link.classList.remove('opening'); }, 2500);
+      });
+      act.appendChild(link);
+    } else {
+      words = s.state === 'none' ? 'No sign-up needed' : (s.state === 'soon' ? 'Sign-up opens soon' : '');
+      if (words) act.appendChild(el('span', 'dsay', words));
+    }
+    row.appendChild(act);
+    row.setAttribute('aria-label', s.title + (s.time ? ', ' + s.time : '')
+      + (s.location ? ', ' + s.location : '') + (words ? ' — ' + words : '') + ' — show details');
+    return row;
+  }
+
+  /** Draws the day list into the list; returns the open row's { group, card } when FIT must float it. */
+  function drawDays(list, groups) {
+    var floatAgain = null, stillThere = false;
+    daysFrom(groups).forEach(function (day) {
+      var block = el('section', 'dayblock full');
+      var head = el('h2', 'dayhead');
+      var rel = relativeDay(day.key);
+      if (rel) head.appendChild(el('span', 'rel', rel));
+      head.appendChild(document.createTextNode(day.label));
+      block.appendChild(head);
+      var rows = el('div', 'drows');
+      day.sessions.forEach(function (s) {
+        var row = dayRowFor(s);
+        rows.appendChild(row);
+        var group = rowGroup(s);
+        if (openKey === group.panelKey) {
+          stillThere = true;
+          if (FIT) floatAgain = { group: group, card: row };
+          else rows.appendChild(detailPanel(group));
+        }
+      });
+      block.appendChild(rows);
+      list.appendChild(block);
+    });
+    if (!stillThere) openKey = '';
+    return floatAgain;
+  }
+
   function drawIntro() {
     // THE HEADER IS NOT ON THE PAGE AT ALL WHEN IT IS EMBEDDED (see the embed
     // stylesheet), so there is nothing here to write into — and the host site
@@ -816,6 +961,9 @@ ${embed ? '' : `  <header>
       none.appendChild(el('b', '', 'Nothing here yet'));
       none.appendChild(el('div', '', 'Nothing is scheduled in this date range. Try a longer one.'));
       list.appendChild(none);
+    } else if (view.layout === 'day') {
+      var floatDay = drawDays(list, groups);
+      if (floatDay) placeDetail(floatDay.group, floatDay.card);
     } else {
       var stillThere = false;
       var floatAgain = null;
@@ -824,7 +972,7 @@ ${embed ? '' : `  <header>
         list.appendChild(card);
         // The open panel is drawn again under its tile, so a filter tap or
         // a background refresh never closes it under somebody reading it.
-        if (openKey === group.key) {
+        if (openKey === panelKeyOf(group)) {
           stillThere = true;
           if (FIT) floatAgain = { group: group, card: card };
           else list.appendChild(detailPanel(group));
@@ -834,16 +982,23 @@ ${embed ? '' : `  <header>
       if (floatAgain) placeDetail(floatAgain.group, floatAgain.card);
     }
 
-    document.getElementById('count').textContent = groups.length
-      ? (groups.length === 1 ? '1 program' : groups.length + ' programs')
-        + ' · ' + (rows.length === 1 ? '1 date' : rows.length + ' dates')
-      : '';
+    var dayCount = distinct(rows, 'dateKey').length;
+    document.getElementById('count').textContent = !groups.length ? ''
+      : view.layout === 'day'
+        ? (dayCount === 1 ? '1 day' : dayCount + ' days')
+          + ' · ' + (rows.length === 1 ? '1 event' : rows.length + ' events')
+        : (groups.length === 1 ? '1 program' : groups.length + ' programs')
+          + ' · ' + (rows.length === 1 ? '1 date' : rows.length + ' dates');
     document.getElementById('foot').textContent = DATA && DATA.generatedAt
       ? 'Updated ' + DATA.generatedAt + '. Seats are checked again when you open a form.'
       : '';
     [7, 31, 0].forEach(function (d) {
       document.getElementById('r' + d).setAttribute('aria-pressed', view.days === d ? 'true' : 'false');
     });
+    ['day', 'program'].forEach(function (l) {
+      document.getElementById('l' + l).setAttribute('aria-pressed', view.layout === l ? 'true' : 'false');
+    });
+    list.className = view.layout === 'day' ? 'by-day' : '';
     drawSearchBar(groups.length, 'on every upcoming date');
     postHeight();
   }
@@ -887,6 +1042,7 @@ ${embed ? '' : `  <header>
   // asks the server anything.
   // --------------------------------------------------------------------
   function setRange(days) { view.days = days; save(); draw(); }
+  function setLayout(layout) { view.layout = layout; closeDetails(false); save(); draw(); }
 
   var searchTimer = null;
   function onSearch() {
@@ -1031,6 +1187,37 @@ function publicDetailPanelStyles() {
   .detail .chip { font-size: 15px; padding: 9px 14px; }
   .detail .dcall { margin: 16px 0 0 0; font-size: 15px; }
   .detail .dcall a { color: var(--ink); font-weight: 700; text-decoration: underline; }
+  /* THE DAY LIST: one column, a heading per day, a plain row per session. */
+  #list.by-day { grid-template-columns: 1fr; gap: 18px; }
+  .dayblock { margin: 0; }
+  .dayhead { margin: 0 0 8px 0; font-size: 20px; font-weight: 700; letter-spacing: -.01em;
+             display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .dayhead .rel { background: var(--brand); color: var(--brand-ink); border-radius: 999px;
+                  font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+                  padding: 5px 12px; }
+  .drows { display: flex; flex-direction: column; gap: 8px; }
+  .drow { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 14px; align-items: center;
+          background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+          padding: 12px 16px; box-shadow: var(--shadow); cursor: pointer; }
+  .drow:hover { border-color: var(--brand); }
+  .drow:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+  .drow.is-open { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand); }
+  .drow.loc-green { border-left: 7px solid var(--loc-green); }
+  .drow.loc-yellow { border-left: 7px solid var(--loc-yellow); }
+  .drow .dtime { font-size: 16px; font-weight: 700; color: var(--ink); }
+  .drow .name { font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
+  .drow .meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .drow .dgo { display: inline-block; text-decoration: none; white-space: nowrap; font-size: 16px;
+               font-weight: 700; padding: 10px 18px; border-radius: 999px;
+               background: var(--brand); color: var(--brand-ink); border: 2px solid var(--brand); }
+  .drow .dgo.warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-bg); }
+  .drow .dgo.opening { opacity: .6; }
+  .drow .dsay { font-size: 14px; color: var(--muted); white-space: nowrap; }
+  @media (max-width: 640px) {
+    .drow { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 14px; }
+    .drow .dtime { grid-column: 1 / -1; font-size: 15px; }
+    .drow .dsay { white-space: normal; text-align: right; }
+  }
   @media (max-width: 640px) {
     .detail { padding: 16px 14px 14px 16px; }
     .detail .dfacts { grid-template-columns: 1fr; gap: 0; }
