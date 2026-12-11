@@ -318,7 +318,9 @@ already have events on them) and day-to-day use.
 ## Updating an existing workbook
 
 Pull the repo in again the same way you installed it — the GitHub extension's
-sync, or `clasp push`. Then reload the spreadsheet and run
+sync, or `clasp push`. Once the `CLASPRC_JSON` repository secret is set, a merge
+to main does this by itself (Actions ▸ **Push code to Apps Script**; see the
+comment at the top of `.github/workflows/push-to-apps-script.yml`). Then reload the spreadsheet and run
 **🔧 Admin ▸ 🧱 Rebuild Layout (no calendar sync)**. It redraws every
 tab from the rows already in the workbook — no calendar read, no form write,
 no trigger changes, and nothing can be removed. See
