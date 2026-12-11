@@ -178,6 +178,34 @@ function publicAppointmentHorizonKey_(now, ordinaryKey) {
   return assistKey > base ? assistKey : base;
 }
 
+/**
+ * THE [GROUPED] COURSES ALREADY ON THE PAGE, by form: the Form_ID of every
+ * Grouped row dated today → the ordinary edge.
+ *
+ * Dec 2026 (HOLD for AARP Tax Help, Feb 17 → Apr 14): once the lookahead
+ * touches a [Grouped] run, its form carries every date of the run (24a), so a
+ * person can sign up for April today. The page still stopped at the ordinary
+ * edge (Feb 28), so the March and April dates were on the form and nowhere on
+ * the page, not even by search. A Grouped row on one of these forms is now
+ * kept whatever its date: the page shows what the form offers, no more. A
+ * course whose first date is still past the edge has no row inside it, so it
+ * stays off the page until the window reaches it, exactly as its form does.
+ */
+function publicOpenGroupedForms_(rows, map, todayKey, horizonKey) {
+  const forms = {};
+  if (map['Type_Tag'] === undefined || map['Form_ID'] === undefined) return forms;
+  (rows || []).forEach(row => {
+    if (!isGroupedTypeTag(row[map['Type_Tag']])) return;
+    const formId = String(row[map['Form_ID']] || '').trim();
+    if (!formId) return;
+    const date = coerceDate(row[map['Event_Date']]);
+    if (!date) return;
+    const dateKey = formatDateKey(date);
+    if (dateKey >= todayKey && dateKey <= horizonKey) forms[formId] = true;
+  });
+  return forms;
+}
+
 function buildPublicProgramCalendar() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss ? ss.getSheetByName(SHEET_NAMES.PROGRAM_DASHBOARD) : null;
@@ -190,6 +218,9 @@ function buildPublicProgramCalendar() {
   const horizonKey = publicCalendarHorizonKey_(new Date());
   // Appointment rows reach as far as their form does (see above).
   const appointmentHorizonKey = publicAppointmentHorizonKey_(new Date(), horizonKey);
+  // A [Grouped] course already on the page shows its whole run, like its form
+  // (see publicOpenGroupedForms_ below).
+  const openGroupedForms = publicOpenGroupedForms_(rows, map, todayKey, horizonKey);
 
   const sessions = [];
   const locations = {};
@@ -199,7 +230,8 @@ function buildPublicProgramCalendar() {
   // read and no second read of this tab.
   const detailRows = {};
   rows.forEach(row => {
-    const session = buildPublicSessionRow(row, map, todayKey, horizonKey, appointmentHorizonKey);
+    const session = buildPublicSessionRow(row, map, todayKey, horizonKey, appointmentHorizonKey,
+      openGroupedForms);
     if (!session) return;
     sessions.push(session);
     if (session.location) locations[session.location] = true;
@@ -414,19 +446,24 @@ function publicLunchDayServed_(date, location) {
  *
  *   - anything outside today → publicCalendarHorizonKey_(), or for an
  *     appointment row → appointmentHorizonKey (publicAppointmentHorizonKey_),
- *     which defaults to the ordinary edge when not given;
+ *     which defaults to the ordinary edge when not given. A [Grouped] row
+ *     whose Form_ID is in openGroupedForms (publicOpenGroupedForms_) has no
+ *     far edge: its course is already open on its form. Left out, nothing
+ *     changes;
  *   - a row with no title, which is a half-written or half-deleted row;
  *   - a CANCELLED session (Status), which is the one status that means the
  *     thing is not happening.
  */
-function buildPublicSessionRow(row, map, todayKey, horizonKey, appointmentHorizonKey) {
+function buildPublicSessionRow(row, map, todayKey, horizonKey, appointmentHorizonKey, openGroupedForms) {
   const date = coerceDate(row[map['Event_Date']]);
   if (!date) return null;
   const dateKey = formatDateKey(date);
   const appointmentRow = isAssistanceColumnValue(row[map['Personalized_Assistance']]);
   const edgeKey = (appointmentRow && appointmentHorizonKey && appointmentHorizonKey > horizonKey)
     ? appointmentHorizonKey : horizonKey;
-  if (dateKey < todayKey || dateKey > edgeKey) return null;
+  const openRun = !!openGroupedForms && isGroupedTypeTag(row[map['Type_Tag']])
+    && !!openGroupedForms[String(row[map['Form_ID']] || '').trim()];
+  if (dateKey < todayKey || (dateKey > edgeKey && !openRun)) return null;
 
   const title = String(row[map['Clean_Title']] || '').trim();
   if (!title) return null;

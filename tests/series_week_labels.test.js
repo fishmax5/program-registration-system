@@ -266,15 +266,38 @@ check('both days of the last week in the window', [bingoEvents[12].title, bingoE
 check('N skips the closed weeks', bingoEvents[6].title, 'Bingocise [Week 4 of 10]');
 check('the read past the window searches by the title', READS.map(r => r.search), ['Bingocise']);
 check('and starts where the window ends', READS[0].from, '2027-01-31');
-check('only dates inside the window are written', sandbox.WRITES.length, 14);
-check('dates past the window keep their titles', bingoLater[0].title, 'Bingocise');
+// Dec 2026 (HOLD for AARP Tax Help): the form carries the whole run (24a), so
+// the calendar labels it too, not only the part the window reaches.
+check('every date of the course is written, past the window too', sandbox.WRITES.length, 20);
+check('a date past the window gets its number', bingoLater[0].title, 'Bingocise [Week 8 of 10]');
+check('the last week is numbered on both days', [bingoLater[4].title, bingoLater[5].title],
+  ['Bingocise [Week 10 of 10]', 'Bingocise [Week 10 of 10]']);
+check('a near-miss title is not labelled', bingoLater[6].title, 'Bingocise Advanced');
+check('nor a tentative one', bingoLater[7].title, '*Bingocise');
 check('a near-miss title or a tentative one is not counted',
   JSON.parse(sandbox.STORE.SERIES_WEEK_LABELS_V1).programs[bkey].weeks['2027-02-15'], 10);
 
 // The frozen run then keeps 10 as the window moves on.
 READS.length = 0;
 sandbox.applySeriesWeekLabels();
-check('a second pass writes nothing more', sandbox.WRITES.length, 14);
+check('a second pass writes nothing more', sandbox.WRITES.length, 20);
+
+// The same event returned by two overlapping reads is labelled once.
+{
+  const dupKey = '2027-02-05';
+  const once = {};
+  const collected = {};
+  sandbox.CALENDARS = { [BCAL]: { getEvents() { return [bingoLater[0], bingoLater[0]]; } } };
+  sandbox.addBeyond({ [bkey]: { key: bkey, title: 'Bingocise', calendarId: BCAL, location: 'A', dates: { [dupKey]: true } } },
+    windowEnd, collected);
+  check('one event read twice is collected once', (collected[bkey] || []).length, 1);
+  sandbox.CALENDARS = {
+    [BCAL]: { getEvents(from, to, opts) {
+      READS.push({ from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10), search: opts && opts.search });
+      return bingoLater.filter(e => e.start >= from && e.start < to);
+    } }
+  };
+}
 
 // A program that ended well inside the window is not read past it.
 const done = {};
