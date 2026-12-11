@@ -24,9 +24,15 @@
 // horizon, not the length of a course: a Mon/Fri course of ten weeks that
 // crossed it read "Week 1 of 7" until its last three weeks came into reach
 // (Bingocise, Nov 2026). So the count reads on past the window
-// (addSeriesDatesBeyondWindow_) until the run has visibly ended. Only the
-// COUNT reads that far: labels are still written inside the window, and
-// sessions, forms and rosters keep the window they always had.
+// (addSeriesDatesBeyondWindow_) until the run has visibly ended.
+//   • THE LABELS go that far too (Dec 2026). They used to stop at the window,
+//     which left a course half-numbered on the calendar: HOLD for AARP Tax
+//     Help ran Feb 17 – Apr 14, the window ended Mar 31, and the calendar read
+//     "Week 6 of 9", "Week 7 of 9", then four dates with no number at all,
+//     including the Thursday of Week 7. Since 24a the course's FORM carries
+//     every date of the run, so the calendar now says the same: each date the
+//     read past the window found is labelled like the ones inside it. Sessions,
+//     forms and rosters are 24a's business, not this file's.
 //   • A week is a Monday-to-Sunday week that holds at least one session, so a
 //     twice-weekly course is "Week 1" on both days.
 //   • A CANCELLATION keeps its number. Staff cancel by renaming the event
@@ -345,8 +351,12 @@ function seriesWeekLastRunWeeks_(dateKeys) {
  * spelling folded by canonicalEventTitle_) keeps the window's count, which is
  * what it had before. Same filters as the window read: no all-day events, no
  * tentative titles; a CANCELLED date still counts. Never throws.
+ *
+ * `eventsByKey`, when given, collects each event found past the window under
+ * its program key ({ ev, raw, dateKey }, the shape applySeriesWeekLabels uses),
+ * so those dates are labelled as well as counted.
  */
-function addSeriesDatesBeyondWindow_(programs, knownThrough) {
+function addSeriesDatesBeyondWindow_(programs, knownThrough, eventsByKey) {
   if (!programs || !knownThrough) return 0;
   const knownKey = formatDateKey(knownThrough);
   const reachKey = shiftDateKey_(knownKey, -SERIES_WEEK_RUN_GAP_DAYS);
@@ -372,10 +382,21 @@ function addSeriesDatesBeyondWindow_(programs, knownThrough) {
       events.forEach(ev => {
         try {
           if (ev.isAllDayEvent && ev.isAllDayEvent()) return;
-          const parsed = parseEventTitle(String(ev.getTitle() || ''));
+          const raw = String(ev.getTitle() || '');
+          const parsed = parseEventTitle(raw);
           if (!parsed || parsed.isTentative) return;
           if (seriesWeekProgramKey(program.calendarId, parsed.cleanTitle) !== key) return;
-          program.dates[formatDateKey(ev.getStartTime())] = true;
+          const dateKey = formatDateKey(ev.getStartTime());
+          program.dates[dateKey] = true;
+          // One event per start: a read that overlaps the window's last day,
+          // or one step's end and the next, must not label the same date twice.
+          if (eventsByKey) {
+            const list = (eventsByKey[key] = eventsByKey[key] || []);
+            const at = ev.getStartTime().getTime();
+            if (!list.some(item => item.raw === raw && item.ev.getStartTime().getTime() === at)) {
+              list.push({ ev, raw, dateKey });
+            }
+          }
         } catch (err) { /* one unreadable event is not the whole run */ }
       });
       const lastNow = Object.keys(program.dates).sort().pop();
@@ -392,7 +413,8 @@ function addSeriesDatesBeyondWindow_(programs, knownThrough) {
 // --- applying it ----------------------------------------------------------------
 
 /**
- * Writes the labels onto the calendar events in the sync window. Never throws.
+ * Writes the labels onto the calendar events in the sync window, and onto the
+ * later dates of a course still running at its end. Never throws.
  * Call inside withCalendarChangeTriggersPaused() (the sync already is).
  * Returns { programs, written, cleared, unnumbered, deferred }.
  */
@@ -421,8 +443,9 @@ function applySeriesWeekLabels(options) {
         } catch (err) { /* one unreadable event is not the whole calendar */ }
       });
     });
-    // The window reaches `end`; a course running past it is counted whole.
-    addSeriesDatesBeyondWindow_(programs, end);
+    // The window reaches `end`; a course running past it is counted whole,
+    // and its later dates are labelled with the rest (see the banner).
+    addSeriesDatesBeyondWindow_(programs, end, eventsByKey);
 
     const wanted = []; // { ev, raw, title }
     const unnumberedNotes = [];
