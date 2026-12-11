@@ -54,6 +54,7 @@ this.parseLeaderEmailList = parseLeaderEmailList;
 this.getIndexMap = getIndexMap;
 this.HEADERS = HEADERS;
 this.LEADER_ALERT_MAX_LINES_PER_PROGRAM = LEADER_ALERT_MAX_LINES_PER_PROGRAM;
+this.LEADER_ALERT_SEEN_THROUGH_KEY = LEADER_ALERT_SEEN_THROUGH_KEY;
 `, sandbox, { filename: 'program.gs' });
 
 let failures = 0;
@@ -115,6 +116,41 @@ stale[K('2026-09-15', 'Ivy Chase')] = V('A', 1);   // inside it, and really gone
 
 check('a session that rolled out of the window is silence, not nine cancellations',
   sandbox.diffLeaderAlertRosters(stale, {}, WINDOW).map(c => c.name), ['ivy chase']);
+
+// ---------------------------------------------------------------------------
+// AGEING IN IS NOT JOINING — the 2026-12-11 "+ Margaret Marian — signed up".
+// A date that comes into the window brings everybody already on it, and a
+// duplicate the office cancelled the day before was mailed as an arrival.
+// ---------------------------------------------------------------------------
+
+const SEEN = sandbox.LEADER_ALERT_SEEN_THROUGH_KEY;
+const yesterday = {};
+yesterday[SEEN] = '2026-10-30';
+yesterday[K('2026-10-20', 'Jo Kim')] = V('W', 1);
+const today = {};
+today[K('2026-10-20', 'Jo Kim')] = V('W', 1);
+today[K('2026-10-20', 'Lou Bell')] = V('A', 1);           // a real arrival, inside yesterday's window
+today[K('2026-10-31', 'Margaret Marian')] = V('C', 1);    // cancelled copy, date just came into range
+today[K('2026-10-31', 'Margaret Mariani')] = V('W', 1);   // the real one, same date
+
+check('a date that just came into the window is baseline, not a list of arrivals',
+  sandbox.diffLeaderAlertRosters(yesterday, today, WINDOW).map(c => c.name), ['lou bell']);
+check('the bookkeeping key is never mistaken for somebody',
+  sandbox.diffLeaderAlertRosters(yesterday, today, WINDOW).filter(c => c.name.indexOf('seen') !== -1).length, 0);
+
+const older = {};   // a baseline from before the key existed is diffed as it always was
+older[K('2026-10-20', 'Jo Kim')] = V('W', 1);
+check('...and a baseline without the key still reports a new name (the next write adds the key)',
+  sandbox.diffLeaderAlertRosters(older, today, WINDOW).map(c => c.name), ['lou bell', 'margaret mariani']);
+
+check('a line that is already Cancelled when it first appears is nobody arriving',
+  sandbox.diffLeaderAlertRosters(older, today, WINDOW).filter(c => c.name === 'margaret marian').length, 0);
+
+const wasCancelled = {};
+wasCancelled[K('2026-10-20', 'Margaret Marian')] = V('C', 1);
+wasCancelled[K('2026-10-20', 'Nia Cole')] = V('A', 1);
+check('and a cancelled line the office then deletes is not reported as somebody leaving',
+  sandbox.diffLeaderAlertRosters(wasCancelled, {}, WINDOW).map(c => c.name), ['nia cole']);
 
 // ---------------------------------------------------------------------------
 // The status vocabulary, including the readings that are NOT in it.
