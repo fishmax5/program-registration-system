@@ -540,9 +540,9 @@ ok('...a browser remembers the layout it was last on, and an old saved choice wi
 ok('...each day is a heading over its sessions, walked in the snapshot\'s date-then-time order',
   html.indexOf("el('h2', 'dayhead')") !== -1 && html.indexOf('visible().forEach(function (s) {') !== -1);
 ok('...a row\'s Sign up is that session\'s own form link, and a row with no form says why instead',
-  html.indexOf("var link = el('a', 'dgo' + (full ? ' warn' : ''), full ? 'Waiting list' : 'Sign up');") !== -1
+  html.indexOf("var link = el('a', 'dgo' + (full ? ' warn' : ''), full ? 'Join waiting list' : 'Sign up');") !== -1
   && html.indexOf('link.href = s.url;') !== -1
-  && html.indexOf("words = s.state === 'none' ? 'No sign-up needed' : (s.state === 'soon' ? 'Sign-up opens soon' : '');") !== -1);
+  && html.indexOf("words = s.state === 'none' ? 'No sign-up needed, just come' : (s.state === 'soon' ? 'Sign-up opens soon' : '');") !== -1);
 ok('...a row opens its program\'s details panel, and only the row tapped is open',
   html.indexOf('toggleDetails(group, row)') !== -1
   && html.indexOf("panelKey: key + '@' + s.dateKey") !== -1
@@ -670,6 +670,39 @@ ok('a search ignores the range; no search keeps it',
   plainHtml.indexOf("var last = view.days && !searchWords().length ? keyPlusDays(todayKey(), view.days - 1) : '';") !== -1);
 ok('...and the search bar says it looked at every upcoming date',
   plainHtml.indexOf("drawSearchBar(groups.length, 'on every upcoming date');") !== -1);
+
+// ---------------------------------------------------------------------------
+// 13. READ AT ARM'S LENGTH (Dec 2026): large type, thumb-sized buttons, events
+//     first on a phone, times in words, a text-size button and a phone line.
+// ---------------------------------------------------------------------------
+const armHtml = realBuildCalendarHtml(dsnap, {});
+const armSheet = armHtml.slice(armHtml.indexOf("READ AT ARM'S LENGTH"));
+ok('the calendar sheet sets no text under 16px (the building dot aside)',
+  armSheet.indexOf('body { font-size: 18px; }') !== -1
+  && (armSheet.match(/font-size:\s*(\d+)px/g) || []).every(function (m) {
+    var n = Number(m.replace(/\D/g, '')); return n >= 16 || m === 'font-size: 12px'; }));
+ok('...and every button is at least 48px tall',
+  /\.seg button \{[^}]*min-height: 48px/.test(armSheet)
+  && /\.locbar button \{[^}]*min-height: 48px/.test(armSheet)
+  && /\.drow \.dgo \{[^}]*min-height: 48px/.test(armSheet)
+  && /\.count button \{[^}]*min-height: 48px/.test(armSheet));
+ok('on a phone the layout buttons and search fold behind More choices, and the day heading sticks',
+  armHtml.indexOf('<div class="seg opt" role="group" aria-label="How to list them">') !== -1
+  && armHtml.indexOf('<div class="row2 opt">') !== -1
+  && /\.controls \.opt \{ display: none; \}/.test(armSheet)
+  && /\.dayhead \{ position: sticky; top: 0;/.test(armSheet)
+  && armHtml.indexOf("var on = moreOpen || !!view.q.trim() || view.layout !== 'day';") !== -1);
+ok('times are written with "to", not a dash',
+  armHtml.indexOf("s.time = s.time.replace(/\\s*[\\u2013\\u2014-]\\s*/, ' to ');") !== -1
+  && 'Tue · 10:30 AM – 11:30 AM'.replace(/\s*[–—-]\s*/, ' to ') === 'Tue · 10:30 AM to 11:30 AM');
+ok('Larger text is a reader setting kept under its own key, even on a pinned embed',
+  armHtml.indexOf("var TEXT_KEY = 'publicCalendarText.v1';") !== -1
+  && armHtml.indexOf("document.documentElement.classList.toggle('big-text', bigText);") !== -1
+  && /html\.big-text body \{ zoom: 1\.25; \}/.test(armSheet));
+ok('an embed (which has no header) says "Questions? Call" with a tap-to-dial number',
+  armHtml.indexOf('<p class="callline" id="callline"></p>') !== -1
+  && armHtml.indexOf("line.appendChild(document.createTextNode('Questions? Call '));") !== -1
+  && armHtml.indexOf("if (!intro.phone || !isEmbedded()) { line.style.display = 'none'; return; }") !== -1);
 
 console.log(fail ? `\n${fail} failed` : '\nAll public calendar checks passed');
 process.exit(fail ? 1 : 0);
