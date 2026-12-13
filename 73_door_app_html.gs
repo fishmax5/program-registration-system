@@ -886,7 +886,7 @@ function buildDoorAppHtml(options) {
         value: program.value,
         title: program.title,
         time: program.time || '',
-        byAppointment: !!program.byAppointment,
+        byAppointment: !!program.byAppointment && !program.walkIns,
         leaders: program.leaders || [],
         startMin: typeof program.startMin === 'number' ? program.startMin : null,
         endMin: typeof program.endMin === 'number' ? program.endMin : null
@@ -1802,7 +1802,8 @@ function buildDoorAppHtml(options) {
     // An appointment nobody booked is not something a door can hand out: a
     // slot is a chair at a time and choosing one is a conversation. Shown, so
     // it is plainly not missing; not tickable.
-    var locked = !registered && program.byAppointment;
+    // Unless the program takes walk-ins (DOOR_WALK_IN_APPOINTMENT_TITLES).
+    var locked = !registered && program.byAppointment && !program.walkIns;
     var li = el('li', 'item' + (locked ? ' off' : (picked[program.value] ? ' on' : '')), '');
     var label = document.createElement('label');
     var box = document.createElement('input');

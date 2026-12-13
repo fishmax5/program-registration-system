@@ -49,7 +49,7 @@
 // ============================================================================
 
 /** The shape of a stored day. Bump when readWalkInDay() grows a field the page uses. */
-const WALK_IN_DAY_STORE_SCHEMA = 1;
+const WALK_IN_DAY_STORE_SCHEMA = 2; // 2: programs carry walkIns (Dec 2026)
 const WALK_IN_DAY_STORE_CACHE_KEY = 'WALK_IN_DAY_STORE_V1';
 const WALK_IN_DAY_STORE_PROP_KEY = 'WALK_IN_DAY_STORE_V1';
 

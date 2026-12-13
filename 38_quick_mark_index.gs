@@ -2006,7 +2006,13 @@ function addQuickMarkWalkIn(sheet, args) {
   // read as a booked slot, so nothing is taken from anyone.
   const pastAppointment = session.isAssistance && !!session.date &&
     formatDateKey(session.date) < formatDateKey(new Date());
-  if (session.isAssistance && !(pastAppointment && !appointmentTime)) {
+  // A DOOR WALK-IN ON A PROGRAM THAT TAKES THEM (Dec 2026) needs no chair
+  // either: the person is already in the room, and the row takes the session's
+  // span the same way, so no slot is taken from anyone. Door only — the desk
+  // books Computer Tech Support by the slot as before.
+  const doorWalkIn = session.isAssistance && ledgerSource === LEDGER_SOURCES.DOOR &&
+    !!attended && !appointmentTime && appointmentTakesDoorWalkIns(program);
+  if (session.isAssistance && !(pastAppointment && !appointmentTime) && !doorWalkIn) {
     const taken = readBookedAppointmentTimes(getSectionedRows(sheet, HEADERS.All_Registrants, 'Event_ID'));
     const free = buildAppointmentSlots(session.date, session.end, resolveSlotMinutes(session))
       .filter(s => !(taken[session.eventId] || new Set()).has(s.startLabel));
