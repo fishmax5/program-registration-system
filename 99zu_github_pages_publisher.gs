@@ -339,7 +339,10 @@ function publishPublicPagesToGitHub_(snapshot, options) {
 
     const state = readPublicPagesState_(settings);
     const now = Date.now();
-    const files = buildPublicStaticFiles_(snapshot);
+    // The printed schedules (99zzs) ride along: [] unless turned on, and [] between
+    // their hourly rebuilds, so this costs nothing when they are off.
+    const files = buildPublicStaticFiles_(snapshot)
+      .concat(buildPrintScheduleFilesForPublish_({ force: !!(opts.force || opts.printForce) }));
     let touched = false;
 
     files.forEach(file => {

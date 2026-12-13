@@ -474,6 +474,9 @@ function buildCoordinatorMenu_(ui, title, role) {
       // The public calendar pages as files on GitHub Pages (99zu): the repo,
       // the token, and the first publish. Off until somebody sets it up.
       .addItem('\ud83c\udf10 Public Pages on GitHub Pages\u2026', menuFn_('setUpPublicPagesPublishing'))
+      // The monthly calendars and weekly flyers, built from the calendars and
+      // published beside those pages (99zzs). Off until turned on here.
+      .addItem('\ud83d\uddd3\ufe0f Printed Schedules on GitHub Pages\u2026', menuFn_('setUpPrintSchedules'))
       // The check-in page queues its marks and a trigger writes them; this is
       // the "write them NOW" for somebody standing over the tab wondering
       // where this morning's ticks are. See flushCheckInQueue().

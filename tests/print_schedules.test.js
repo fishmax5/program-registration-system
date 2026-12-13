@@ -1,0 +1,264 @@
+// THE PRINTED SCHEDULES (99zzs): monthly calendars and weekly flyers built
+// from the three Google Calendars and published with the public pages.
+//
+// What has to hold:
+//   1. OFF = NOTHING: with the feature off, the publish step gets no files and
+//      no calendar is read.
+//   2. FEDERAL HOLIDAYS close both centers on the observed weekday.
+//   3. TITLES follow the house rules: "No X" in red, "*" held back, presenter
+//      kept, filler and placeholders trimmed, no dangling dashes.
+//   4. ZOOM TWINS merge into one line tagged (H); other Zoom lines get (Z).
+//   5. A CLOSURE that names one site closes only that site, and the day shows
+//      the closure alone (dropped programs are listed for the office).
+//   6. COMPACT moves every-week programs to the top row, and a missing week
+//      shows "No X" only when nothing with that name is on the day.
+//   7. QR CODES match an independent encoder (python `qrcode`) bit for bit.
+//   8. FIT: day text never goes below the floor, and never draws outside its
+//      cell; anything tight is listed in print.json.
+//   9. THE FILES are well-formed SVG with escaped text, and the public pages
+//      manifest carries no guests or descriptions (none are ever read).
+const vm = require('vm');
+const crypto = require('crypto');
+const assert = require('assert');
+const src = require('./helpers/source').readSource();
+
+let failures = 0;
+function check(name, fn) {
+  try { fn(); console.log(`  ok  ${name}`); }
+  catch (err) { failures++; console.log(`  FAIL ${name}\n       ${err.message}`); }
+}
+
+// ---------------------------------------------------------------------------
+// Sandbox.
+// ---------------------------------------------------------------------------
+const props = {};
+let calendarReads = 0;
+const sandbox = {
+  console,
+  Utilities: { formatDate: () => '2026-12-13' },
+  PropertiesService: { getScriptProperties: () => ({
+    getProperty: k => (k in props ? props[k] : null),
+    setProperty: (k, v) => { props[k] = String(v); },
+    deleteProperty: k => { delete props[k]; }
+  }) },
+  CalendarApp: { getCalendarById: () => { calendarReads++; return null; } },
+  SpreadsheetApp: { getActiveSpreadsheet: () => null },
+  Session: { getScriptTimeZone: () => 'America/New_York', getEffectiveUser: () => ({ getEmail: () => '' }) },
+  HtmlService: {}, LockService: {}, FormApp: { ItemType: {} }, DriveApp: {}, ScriptApp: {}, MailApp: {},
+  DocumentApp: {}, UrlFetchApp: {}, Calendar: {}
+};
+vm.createContext(sandbox);
+vm.runInContext(src, sandbox, { filename: 'program.gs' });
+const P = sandbox;
+// Top-level consts aren't properties of the context; read them by name.
+const K = name => vm.runInContext(name, sandbox);
+const SETTINGS_KEY = K('PRINT_SCHEDULES_SETTINGS_PROP_KEY');
+const BUILT_KEY = K('PRINT_SCHEDULES_BUILT_PROP_KEY');
+const MONTHLY = K('PRINT_MONTHLY');
+
+// Event helpers (the shape printReadCalendarEvents_ returns).
+const at = (cal, day, start, end, title, location) => {
+  const m = s => { const [h, mi] = s.split(':').map(Number); return h * 60 + mi; };
+  return { cal, allDay: false, title, location: location || '', day, endDay: day, startMin: m(start), endMin: m(end) };
+};
+const allDay = (cal, day, endDay, title) => ({ cal, allDay: true, title, location: '', day, endDay });
+
+console.log('print schedules');
+
+// 1. OFF = NOTHING -----------------------------------------------------------
+check('off: no files and no calendar reads', () => {
+  assert.ok(SETTINGS_KEY && BUILT_KEY);
+  const files = P.buildPrintScheduleFilesForPublish_({ force: true });
+  assert.strictEqual(files.length, 0);
+  assert.strictEqual(calendarReads, 0);
+});
+check('on: the hourly throttle holds between rebuilds unless forced', () => {
+  props[SETTINGS_KEY] = JSON.stringify({ enabled: true });
+  props[BUILT_KEY] = String(Date.now());
+  assert.strictEqual(P.buildPrintScheduleFilesForPublish_({}).length, 0);
+  assert.strictEqual(calendarReads, 0);
+  delete props[SETTINGS_KEY];
+  delete props[BUILT_KEY];
+});
+check('settings: only https links are kept', () => {
+  props[SETTINGS_KEY] = JSON.stringify({ enabled: true, donateUrl: 'javascript:alert(1)', appealUrl: 'http://x.org' });
+  const s = P.readPrintSchedulesSettings_();
+  assert.strictEqual(s.donateUrl, '');
+  assert.strictEqual(s.appealUrl, '');
+  assert.ok(/^https:\/\//.test(s.allLinksUrl));
+  delete props[SETTINGS_KEY];
+});
+
+// 2. FEDERAL HOLIDAYS --------------------------------------------------------
+check('holidays: observed dates', () => {
+  const h27 = P.printFederalHolidays_(2027);
+  assert.strictEqual(h27['2027-06-18'], 'Juneteenth');          // Sat Jun 19 -> Fri
+  assert.strictEqual(h27['2027-07-05'], 'Independence Day');    // Sun Jul 4 -> Mon
+  assert.strictEqual(h27['2027-12-24'], 'Christmas');           // Sat Dec 25 -> Fri
+  assert.strictEqual(h27['2027-12-31'], "New Year's Day");      // Sat Jan 1 2028 -> Fri
+  assert.strictEqual(h27['2027-01-18'], 'Martin Luther King Jr. Day');
+  assert.strictEqual(h27['2027-11-25'], 'Thanksgiving');
+  assert.strictEqual(h27['2027-10-11'], "Indigenous Peoples' Day");
+  assert.strictEqual(Object.keys(P.printFederalHolidays_(2026)).length, 11);
+});
+check('holidays: close both sites and drop that day\'s programs', () => {
+  const ev = [at('Ashbridge', '2027-01-18', '10:00', '11:00', 'Chair Yoga'), at('Zoom', '2027-01-18', '12:00', '13:00', 'Guided Meditation')];
+  ['Narberth', 'Ashbridge'].forEach(site => {
+    const plan = P.printSitePlan_(ev, site, '2027-01-01', '2027-01-31', 'monthly');
+    assert.strictEqual(plan.closed['2027-01-18'].source, 'federal');
+    assert.ok(!plan.days['2027-01-18']);
+  });
+  const ash = P.printSitePlan_(ev, 'Ashbridge', '2027-01-01', '2027-01-31', 'monthly');
+  assert.strictEqual(ash.dropped.length, 2);
+});
+
+// 3. TITLES ------------------------------------------------------------------
+const titleCases = [
+  ['Watercolor Class: topic* w/Carol Kardon', 'Watercolor w/ Carol Kardon', 'Watercolor Class w/ Carol Kardon'],
+  [' Art in Nature Club - topic:? with Jane Shafterr', 'Art in Nature Club w/ Jane Shafter', 'Art in Nature Club w/ Jane Shafter'],
+  ['Guided Meditation (Z) zoom', 'Guided Meditation', 'Guided Meditation'],
+  ['Health Zoom with Marisa', 'Health w/ Marisa', 'Health Zoom w/ Marisa'],
+  ['NEW American History through Film with Bob Bond Film: ?*', 'NEW American History through Film w/ Bob Bond', 'NEW American History through Film w/ Bob Bond'],
+  ['Ashbridge Art in Nature Club', 'Art in Nature Club', 'Art in Nature Club']
+];
+titleCases.forEach(([raw, monthly, weekly]) => check(`title: ${raw.trim()}`, () => {
+  assert.strictEqual(P.printStandardTitle_(raw, '', 'monthly'), monthly);
+  assert.strictEqual(P.printStandardTitle_(raw, '', 'weekly'), weekly);
+}));
+check('title: status tags go in brackets at the end', () => {
+  assert.ok(/\[Waitlisting\]$/.test(P.printStandardTitle_('Intro to T\'ai Chi [Waitlisting]', '', 'monthly')));
+});
+check('title: cancelled -> "No X" in red; "*" -> held back, not printed', () => {
+  const ev = [
+    at('Ashbridge', '2026-12-17', '10:00', '12:00', 'NO Glee Club Rehearsal'),
+    at('Ashbridge', '2026-12-17', '13:00', '14:00', 'CANCELLED: The Environment - with Phyllis'),
+    at('Ashbridge', '2026-12-17', '14:00', '15:00', '*Maybe Bingo')
+  ];
+  const plan = P.printSitePlan_(ev, 'Ashbridge', '2026-12-01', '2026-12-31', 'monthly');
+  const day = plan.days['2026-12-17'];
+  assert.deepStrictEqual(Array.from(day, it => [it.title, it.red]), [['No Glee Club', true], ['No The Environment w/ Phyllis', true]]);
+  assert.strictEqual(plan.held.length, 1);
+});
+
+// 4. ZOOM TWINS --------------------------------------------------------------
+check('zoom: same title and time on a site and Zoom is one (H) line', () => {
+  const ev = [
+    at('Ashbridge', '2026-12-16', '10:30', '11:30', 'Book Club: "Hamnet"'),
+    at('Zoom', '2026-12-16', '10:30', '11:30', 'Book Club: "Hamnet" (Z)'),
+    at('Zoom', '2026-12-16', '13:00', '14:00', 'Health Lecture with Marisa')
+  ];
+  const plan = P.printSitePlan_(ev, 'Ashbridge', '2026-12-01', '2026-12-31', 'monthly');
+  const labels = plan.days['2026-12-16'].map(P.printMonthlyLabel_);
+  assert.deepStrictEqual(Array.from(labels), ['10:30–11:30 Book Club: “Hamnet” (H)', '1:00–2:00 Health Lecture w/ Marisa (Z)']);
+});
+
+// 5. CLOSURE SCOPE -----------------------------------------------------------
+check('closure: one site named = that site only; the day shows the closure alone', () => {
+  const ev = [
+    allDay('Ashbridge', '2026-12-09', '2026-12-10', 'Ashbridge Closed - Parking Lot Inaccessible for Maintenance'),
+    at('Zoom', '2026-12-09', '10:30', '11:30', 'Creative Writing (Z)')
+  ];
+  const ash = P.printSitePlan_(ev, 'Ashbridge', '2026-12-01', '2026-12-31', 'monthly');
+  const nar = P.printSitePlan_(ev, 'Narberth', '2026-12-01', '2026-12-31', 'monthly');
+  assert.ok(ash.closed['2026-12-09']);
+  assert.ok(!nar.closed['2026-12-09']);
+  assert.ok(!ash.days['2026-12-09']);
+  assert.strictEqual(ash.dropped.length, 1);
+  assert.strictEqual(nar.days['2026-12-09'].length, 1);
+});
+check('closure: a site calendar closure with no site name closes both', () => {
+  const ev = [allDay('Narberth', '2026-12-24', '2026-12-26', 'Closed for Winter Holidays')];
+  ['Narberth', 'Ashbridge'].forEach(site => {
+    const plan = P.printSitePlan_(ev, site, '2026-12-01', '2026-12-31', 'monthly');
+    assert.strictEqual(plan.closed['2026-12-24'].text, 'Center Closed For Winter Holidays');
+  });
+});
+check('weekend events go to the "also this month" list', () => {
+  const ev = [at('Ashbridge', '2026-12-06', '08:00', '12:00', 'Garden Workday')];
+  const plan = P.printSitePlan_(ev, 'Ashbridge', '2026-12-01', '2026-12-31', 'monthly');
+  assert.strictEqual(plan.weekend.length, 1);
+});
+
+// 6. COMPACT -----------------------------------------------------------------
+check('compact: every-week programs move up; a real gap gets "No X"; a typo does not', () => {
+  const mondays = ['2027-01-04', '2027-01-11', '2027-01-25'];       // Jan 18 is MLK Day
+  const ev = [];
+  mondays.forEach(d => ev.push(at('Ashbridge', d, '10:00', '11:00', 'T\'ai Chi 1 [Open to All]')));
+  ev.push(at('Ashbridge', '2027-01-04', '13:00', '15:00', 'Art in Nature Club with Jane Shafter'));
+  ev.push(at('Ashbridge', '2027-01-11', '13:00', '15:00', 'Art in Nature Club with Jane Shafter'));
+  ev.push(at('Ashbridge', '2027-01-25', '13:00', '15:00', 'Art in Nature Club - topic: Birds with Jane Shafter'));
+  ev.push(at('Ashbridge', '2027-01-04', '11:00', '12:00', 'Walking Club'));
+  ev.push(at('Ashbridge', '2027-01-11', '11:00', '12:00', 'Walking Club'));
+  ev.push(at('Ashbridge', '2027-01-25', '11:00', '12:00', 'Walking Club'));
+  ev.push(at('Ashbridge', '2027-01-25', '14:00', '15:00', 'Film Discussion'));
+  // Drop T'ai Chi on the 25th: that is a real gap.
+  const events = ev.filter(e => !(e.day === '2027-01-25' && /T'ai Chi/.test(e.title)));
+  events.push(at('Ashbridge', '2027-01-11', '10:00', '11:00', 'T\'ai Chi 1 [Open to All]'));
+  const plan = P.printSitePlan_(events, 'Ashbridge', '2027-01-01', '2027-01-31', 'monthly');
+  const monthDays = [];
+  for (let d = 1; d <= 31; d++) monthDays.push(`2027-01-${String(d).padStart(2, '0')}`);
+  const rec = P.printRecurringPrograms_(plan, monthDays);
+  const days = P.printCompactDays_(plan, rec);
+  const jan25 = Array.from(days['2027-01-25'], it => it.title);
+  assert.ok(!jan25.some(t => /Walking Club/.test(t)), 'every-week program removed from the day');
+  assert.ok(!jan25.some(t => /^No Art in Nature/.test(t)), 'no "No" for a retitled week');
+  assert.ok(jan25.includes('Film Discussion'));
+});
+
+// 7. QR ----------------------------------------------------------------------
+// sha256 of the module rows ('1' dark, '0' light, '\n' between rows), from
+// python's `qrcode` (error correction M, automatic mask and version).
+const qrHash = m => crypto.createHash('sha256').update(Array.from(m, r => Array.from(r, x => (x ? '1' : '0')).join('')).join('\n')).digest('hex');
+[
+  ['https://www.newhorizonsseniorcenter.org/', undefined, 29, '687653ae309a7991f2b7f350cd84257d86b30569580771310bcdab516df3d834'],
+  ['https://givebutter.com/c/NewHorizonsSeniorCenter', undefined, 33, '12decb8d4153580c30acbdc4870a0f84e61dc7727fae68f862eb4ac6b43cb8d4'],
+  ['https://www.newhorizonsseniorcenter.org/', 2, 29, 'aa35ee34343dbaffccd90dbfb8d16184082d1d2229d2b96875ee3ebb75bdceec']
+].forEach(([url, mask, size, hash]) => check(`qr: ${url}${mask === undefined ? '' : ` mask ${mask}`}`, () => {
+  const m = P.printQrMatrix_(url, mask);
+  assert.strictEqual(m.length, size);
+  assert.strictEqual(qrHash(m), hash);
+}));
+
+// 8. FIT ---------------------------------------------------------------------
+check('fit: shrinks, stops at the floor, and reports overflow', () => {
+  const few = P.printFitCell_(['10:00–11:00 Chair Yoga'], [], 187, 96, {});
+  assert.strictEqual(few.size, MONTHLY.maxSize);
+  assert.ok(few.fits);
+  const many = Array.from({ length: 14 }, (_, i) => `1:00–2:00 Program number ${i} with a long name`);
+  const crowded = P.printFitCell_(many, [], 187, 96, { floor: MONTHLY.floorSize });
+  assert.strictEqual(crowded.size, MONTHLY.floorSize);
+  assert.ok(crowded.overflow && !crowded.fits);
+  crowded.lines.forEach(l => assert.ok(P.printTextWidth_(l.text, crowded.size) <= 187 + 1e-6 || !/\s/.test(l.text)));
+});
+
+// 9. THE FILES ---------------------------------------------------------------
+check('files: whole build is well-formed, escaped, clipped, and listed in print.json', () => {
+  const ev = [
+    at('Ashbridge', '2026-12-14', '10:00', '11:00', 'Tea & <Talk> "Q&A"'),
+    at('Ashbridge', '2026-12-15', '10:00', '11:00', 'Chair Yoga')
+  ];
+  for (let i = 0; i < 12; i++) ev.push(at('Ashbridge', '2026-12-16', '10:00', '11:00', `Long program name number ${i} w/ a presenter`));
+  const built = P.printBuildScheduleFiles_(ev, '2026-12-13', { allLinksUrl: 'https://www.newhorizonsseniorcenter.org/' });
+  const names = Array.from(built.files, f => f.name);
+  ['monthly-ashbridge-2026-12.svg', 'monthly-ashbridge-2026-12-compact.svg', 'monthly-narberth-2027-01.svg',
+    'weekly-ashbridge-2026-12-14.svg', 'weekly-ashbridge-2026-12-14-letter.svg', 'weekly-ashbridge-2026-12-21.svg',
+    'print.json', 'index.html'].forEach(n => assert.ok(names.includes(n), `missing ${n}`));
+  built.files.filter(f => /\.svg$/.test(f.name)).forEach(f => {
+    assert.ok(/^<\?xml[^>]*\?>\n<svg [^>]*>[\s\S]*<\/svg>\n$/.test(f.content), `${f.name} shape`);
+    const text = f.content.replace(/<\?xml[^>]*\?>/, '');
+    assert.ok(!/<[^a-zA-Z/!]/.test(text), `${f.name} has an unescaped <`);
+    assert.ok(!/&(?!amp;|lt;|gt;|quot;|#\d+;|apos;)/.test(text), `${f.name} has an unescaped &`);
+  });
+  const month = built.files.find(f => f.name === 'monthly-ashbridge-2026-12.svg').content;
+  assert.ok(month.includes('&amp;') && month.includes('&lt;Talk&gt;'));
+  assert.ok(/<clipPath id="cell-2026-12-16-/.test(month));
+  const manifest = JSON.parse(built.files.find(f => f.name === 'print.json').content);
+  assert.ok(manifest.tight.some(t => t.day === '2026-12-16'));
+  assert.ok(!/guest|attendee|description|@/i.test(JSON.stringify(manifest)));
+});
+check('flyer weeks: this week on a weekday, next week on a weekend', () => {
+  assert.deepStrictEqual(Array.from(P.printFlyerWeeks_('2026-12-16')), ['2026-12-14', '2026-12-21']);
+  assert.deepStrictEqual(Array.from(P.printFlyerWeeks_('2026-12-13')), ['2026-12-14', '2026-12-21']);
+});
+
+if (failures) { console.log(`${failures} failing`); process.exit(1); }

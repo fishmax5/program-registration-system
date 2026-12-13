@@ -1,0 +1,61 @@
+# Turns the printed schedules (print/*.svg, written by 99zzs through the public
+# pages publisher) into PNG pictures and letter-size PDFs, next to the SVGs.
+#
+# This file belongs in the GitHub Pages repository, at
+# .github/workflows/render-print.yml. See README.md next to it.
+name: Render printed schedules
+
+on:
+  push:
+    paths:
+      - '**/print/*.svg'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: render-print
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fonts and renderer
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q fonts-liberation
+          python3 -m pip install --quiet cairosvg==2.9.1
+
+      - name: Render
+        run: |
+          dirs=$(git ls-files '*print/*.svg' | xargs -r -n1 dirname | sort -u)
+          [ -n "$dirs" ] || { echo "No printed schedules yet."; exit 0; }
+          python3 .github/render_print.py $dirs
+
+      - name: Commit the pictures and PDFs
+        id: commit
+        run: |
+          git config user.name "print-schedules-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A -- '*print/*.png' '*print/*.pdf'
+          if git diff --cached --quiet; then echo "changed=no" >> "$GITHUB_OUTPUT"; exit 0; fi
+          git commit -q -m "Render printed schedules"
+          # The publisher may commit SVGs at the same moment; replay on top.
+          for i in 1 2 3 4 5; do
+            git pull -q --rebase origin "${GITHUB_REF_NAME}" && git push -q origin "HEAD:${GITHUB_REF_NAME}" && break
+            sleep $((i * 5))
+          done
+          echo "changed=yes" >> "$GITHUB_OUTPUT"
+
+      # Commits made with this workflow's token don't start a Pages build by
+      # themselves, so ask for one.
+      - name: Rebuild Pages
+        if: steps.commit.outputs.changed == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${GITHUB_REPOSITORY}/pages/builds" || echo "Pages build request not accepted; the next push will publish."
