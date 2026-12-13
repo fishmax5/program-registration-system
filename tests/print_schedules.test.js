@@ -270,11 +270,12 @@ check('overlay: see-through layer, background page, and safe settings', () => {
   assert.ok(/fill="#ffffff" fill-opacity="0.55"/.test(overlay), 'panel tint');
   assert.ok(!/fill-opacity:/.test(overlay), 'text is solid by default');
   assert.ok(/<style>text\{fill-opacity:0.8\}<\/style>/.test(get(P.printBuildScheduleFiles_(ev, '2026-12-13', { overlay: { textOpacity: 0.8 } }), 'monthly-ashbridge-2026-12-overlay.svg')), 'text opacity setting');
-  // The header labels are Canva's: no cards, narrowed face, site colors, the current phone.
+  // The header labels are Canva's: no cards, Archivo Black, site colors, the current phone.
   assert.ok(!/rx="12"/.test(overlay), 'no header cards');
   ['NEW HORIZONS', 'ASHBRIDGE', 'DEC 2026', 'CALENDAR', 'ASHBRIDGE HOUSE', 'BRYN MAWR', '(610) 664-2544', 'www.newhorizonsseniorcenter.org']
     .forEach(t => assert.ok(overlay.includes(`>${t}</text>`), t));
-  assert.ok(/scale\(0.85 1\)" font-size="[\d.]+" font-family="'DejaVu Sans'[^"]*" font-weight="bold" text-anchor="middle" fill="#304902">CALENDAR</.test(overlay), 'Ashbridge green label');
+  assert.ok(/font-size="[\d.]+" font-family="'Archivo Black'[^"]*" text-anchor="middle" letter-spacing="-[\d.]+" fill="#304902">CALENDAR</.test(overlay), 'Ashbridge green label in Canva\'s face');
+  assert.ok(!/font-weight="bold"[^>]*>DEC 2026</.test(overlay), 'no synthetic bold on the header face');
   assert.ok(get(plain, 'monthly-narberth-2027-01-overlay.svg').includes('fill="#6b2e0e">100 CONWAY AVE</text>'), 'Narberth brown address');
   assert.ok(/stroke="#1c4a44" stroke-opacity="0.7"/.test(overlay), 'grid');
   // No background set: the page is the layer on white.

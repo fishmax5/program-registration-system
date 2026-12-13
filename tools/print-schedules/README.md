@@ -8,7 +8,9 @@ or PDFs, so a GitHub Action in that repository does it.
 
 ## Installing the Action (in the GitHub Pages repository, not this one)
 
-1. Copy `render_print.py` to `.github/render_print.py`.
+1. Copy `render_print.py` to `.github/render_print.py`, and the `fonts/`
+   folder to `.github/fonts/` (Archivo Black, the face of the Canva header;
+   the script installs it before rendering).
 2. Copy `render-print.yml` to `.github/workflows/render-print.yml`.
 3. Copy the two files in `backgrounds/` to `print/backgrounds/` (the default
    monthly backgrounds; see below).
@@ -55,8 +57,12 @@ Name the files in the menu's third step (for example `monthly month-{site}.png`;
 left clear for the art. The labels at the left (NEW HORIZONS, the site, the
 month, CALENDAR) and right (address, phone, website) are drawn the way Max's
 Canva calendar has them: no cards behind them, the same places and sizes,
-brown at Narberth and green at Ashbridge, in a narrowed bold face that matches
-the background's wordmark. Text is solid by default (`textOpacity` 1).
+brown at Narberth and green at Ashbridge, with Canva's letter spacing, in the
+same face Canva uses there and for the NEW HORIZONS wordmark: Archivo Black
+(SIL Open Font License, `fonts/OFL.txt`; its widths match the Canva page to
+within about 1%). The small italic tagline stays in Liberation Sans, the
+closest open match to Canva's own text face. Text is solid by default
+(`textOpacity` 1).
 
 Colors and see-through amounts can be changed without code by adding an
 `overlay` object to the `PRINT_SCHEDULES_SETTINGS_V1` script property, for

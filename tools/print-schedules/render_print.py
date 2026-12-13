@@ -9,10 +9,14 @@ exactly 1080x1350 for Instagram; overlays keep a transparent background) and NAM
 is already newer than its SVG is left alone, so re-runs are cheap.
 
 Needs cairosvg (pip) and the Liberation fonts (apt fonts-liberation), which
-are metric-compatible with Arial — the widths 99zzs lays text out with.
+are metric-compatible with Arial — the widths 99zzs lays text out with. The
+fonts in fonts/ next to this script (Archivo Black, the face of Max's Canva
+calendar header) are installed for the current user on every run.
 """
 import os
 import re
+import shutil
+import subprocess
 import sys
 import urllib.parse
 import urllib.request
@@ -24,6 +28,25 @@ import cairosvg.surface
 # to whole pixels at small sizes, which makes lines a few percent wider than the
 # builder measured, so a full line in a day cell can touch the grid line.
 cairosvg.surface.TEXT_HINT_METRICS[None] = cairosvg.surface.cairo.HINT_METRICS_OFF
+
+
+def install_fonts():
+    """Copy fonts/*.ttf next to this script into the user's font folder."""
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts')
+    if not os.path.isdir(here):
+        return
+    dest = os.path.expanduser('~/.local/share/fonts')
+    os.makedirs(dest, exist_ok=True)
+    added = False
+    for name in sorted(os.listdir(here)):
+        if name.lower().endswith(('.ttf', '.otf')) and not os.path.exists(os.path.join(dest, name)):
+            shutil.copy(os.path.join(here, name), dest)
+            added = True
+    if added and shutil.which('fc-cache'):
+        subprocess.run(['fc-cache', '-f', dest], check=False)
+
+
+install_fonts()
 
 
 # The weekly social flyer is drawn at Instagram's own portrait size; everything

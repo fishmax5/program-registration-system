@@ -268,16 +268,10 @@ function printNum_(n) {
   return String(Math.round(n * 100) / 100);
 }
 
-/** One <text> element. opts: size, bold, fill, anchor, italic, spacing. */
+/** One <text> element. opts: size, bold, fill, anchor, italic, spacing, family. */
 function printText_(x, y, text, opts) {
   const o = opts || {};
-  // scaleX narrows the letters (the Canva header labels); the text is then
-  // drawn at 0,0 inside a transform so the scale doesn't move it.
-  const sx = o.scaleX && o.scaleX !== 1 ? o.scaleX : 0;
-  const attrs = sx
-    ? [`x="0"`, `y="0"`, `transform="translate(${printNum_(x)} ${printNum_(y)}) scale(${printNum_(sx)} 1)"`]
-    : [`x="${printNum_(x)}"`, `y="${printNum_(y)}"`];
-  attrs.push(`font-size="${printNum_(o.size || 12)}"`);
+  const attrs = [`x="${printNum_(x)}"`, `y="${printNum_(y)}"`, `font-size="${printNum_(o.size || 12)}"`];
   if (o.family) attrs.push(`font-family="${o.family}"`);
   if (o.bold !== false) attrs.push('font-weight="bold"');
   if (o.italic) attrs.push('font-style="italic"');
@@ -984,23 +978,26 @@ function printDrawLines_(lines, size, x, top, height, opts) {
 }
 
 // The header labels as Max's Canva calendar has them (Dec 13: "keep the
-// original labels on the header from canva"): no cards, the same places,
-// sizes and colors, in the same narrowed bold face as the background's
-// NEW HORIZONS wordmark. tops/heights are Canva's text boxes on the 1056x816 page.
-const PRINT_HEADER_FONT = "'DejaVu Sans', 'Liberation Sans', Arial, Helvetica, sans-serif";
-const PRINT_HEADER_SCALE = 0.85;
+// original labels on the header from canva", then "copy the designs exactly so
+// you get the font"): no cards, the same places, sizes, colors and letter
+// spacing, in Canva's own face, Archivo Black (open licence; the renderer
+// installs it from tools/print-schedules/fonts). tops are Canva's text boxes
+// on the 1056x816 page; spacing is in em, as Canva gives it.
+const PRINT_HEADER_FONT = "'Archivo Black', 'Liberation Sans', Arial, Helvetica, sans-serif";
 const PRINT_HEADER = {
   Narberth: { left: 178.2, right: 880, place: [53.6, 20, 1.2], phone: 72.6, web: 106 },
   Ashbridge: { left: 176.8, right: 880, place: [48.4, 18.67, 1.08], phone: 90.1, web: 123.5 }
 };
 
 /** One header label, centered on cx, its Canva box top at `top`; shrinks to fit maxW. */
-function printHeaderLabel_(cx, top, text, size, fill, maxW) {
-  // DejaVu Sans Bold runs up to ~1.27x Liberation Sans Bold's widths.
-  const est = printTextWidth_(text, size) * 1.27 * PRINT_HEADER_SCALE;
+function printHeaderLabel_(cx, top, text, size, fill, maxW, spacingEm) {
+  // Archivo Black runs up to ~1.19x Liberation Sans Bold's widths.
+  const em = spacingEm || 0;
+  const est = printTextWidth_(text, size) * 1.2 + em * size * (String(text).length - 1);
   const fit = est > maxW ? size * maxW / est : size;
-  return printText_(cx, top + fit * 0.98, text,
-    { size: fit, anchor: 'middle', fill, family: PRINT_HEADER_FONT, scaleX: PRINT_HEADER_SCALE });
+  return printText_(cx + em * fit / 2, top + fit * 0.93, text,
+    { size: fit, anchor: 'middle', fill, family: PRINT_HEADER_FONT, bold: false,
+      spacing: em ? printNum_(em * fit) : 0 });
 }
 
 /** The header labels: NEW HORIZONS / site / MON YYYY / CALENDAR, and the address side. */
@@ -1012,15 +1009,15 @@ function printMonthlyHeader_(site, y, m, look) {
   const black = look.ink;
   const mon = PRINT_MONTHS[m - 1].slice(0, 3).toUpperCase();
   const out = [];
-  out.push(printHeaderLabel_(at.left, 27.7, 'NEW HORIZONS', 19.94, brown, 246));
-  out.push(printHeaderLabel_(at.left, 51.1, info.upper, 38.2, black, 262));
+  out.push(printHeaderLabel_(at.left, 27.7, 'NEW HORIZONS', 19.94, brown, 246, -0.059));
+  out.push(printHeaderLabel_(at.left, 51.1, info.upper, 38.2, black, 300));
   out.push(printHeaderLabel_(at.left, 89.4, `${mon} ${y}`, 38.2, black, 290));
-  out.push(printHeaderLabel_(at.left, 133.1, 'CALENDAR', 19.94, brown, 246));
+  out.push(printHeaderLabel_(at.left, 133.1, 'CALENDAR', 19.94, brown, 246, -0.059));
   const [placeTop, placeSize, placeLh] = at.place;
   (info.headerPlace || [info.place]).forEach((line, i) =>
-    out.push(printHeaderLabel_(at.right, placeTop + i * placeSize * placeLh, line, placeSize, brown, 330)));
+    out.push(printHeaderLabel_(at.right, placeTop + i * placeSize * placeLh, line, placeSize, brown, 330, -0.079)));
   out.push(printHeaderLabel_(at.right, at.phone, PRINT_PHONE, 33.5, black, 322));
-  out.push(printHeaderLabel_(at.right, at.web, PRINT_WEBSITE, 17.33, brown, 336));
+  out.push(printHeaderLabel_(at.right, at.web, PRINT_WEBSITE, 17.33, brown, 336, -0.079));
   return out.join('');
 }
 

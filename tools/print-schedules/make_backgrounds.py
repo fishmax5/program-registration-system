@@ -9,7 +9,8 @@ in print/backgrounds/ (same names); nothing else changes.
 
 The grid panel sits exactly where the layer draws its weekday bar and day cells
 (x 30-1025, y 166-742), the header art keeps the middle clear for the wordmark,
-and the label cards (x 30-244 and 812-1026) and footer card sit on plain colour.
+and the header labels (drawn by the layer) and footer card sit on plain colour.
+The wordmark is in Archivo Black, the face the Canva design uses (fonts/).
 
 Usage: python3 make_backgrounds.py OUT_DIR
 """
@@ -17,6 +18,9 @@ import os
 import sys
 
 import cairosvg
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import render_print  # noqa: E402  (installs fonts/ for the wordmark)
 
 W, H = 1056, 816
 ARCH = 'M51 26C51 11.8382 39.3895 0 25.5 0 11.6105 0 0 11.8382 0 26L51 26Z'
@@ -31,12 +35,20 @@ def arch(x, y, w, h, fill):
             f'transform="translate({x} {y}) scale({w / 51:.5f} {h / 26:.5f})"/>')
 
 
-def wordmark():
-    # Canva's wordmark font isn't available here; DejaVu Sans Bold, narrowed,
-    # matches its size and placement.
-    t = ('<g font-family="DejaVu Sans" font-weight="bold" font-size="55" fill="#000000" '
-         'text-anchor="middle" transform="translate(528 0) scale(0.85 1)">'
-         '<text x="0" y="87">NEW</text><text x="0" y="133">HORIZONS</text></g>')
+# Canva's wordmark box: left, top (x 340.8 wide). Face Archivo Black 51.2172,
+# letter spacing -0.058 em, two lines 0.96 apart; baselines measured off Canva's
+# own page picture.
+WORDMARK_BOX = {'narberth': (358.1, 34.9), 'ashbridge': (359.1, 37.2)}
+
+
+def wordmark(site):
+    left, top = WORDMARK_BOX[site]
+    size = 51.2172
+    cx = left + 340.8 / 2 + 0.058 * size / 2
+    t = (f'<g font-family="Archivo Black" font-size="{size}" letter-spacing="{-0.058 * size:.2f}" '
+         f'fill="#000000" text-anchor="middle">'
+         f'<text x="{cx:.1f}" y="{top + 44.8:.1f}">NEW</text>'
+         f'<text x="{cx:.1f}" y="{top + 95.4:.1f}">HORIZONS</text></g>')
     tag = ('<text x="528" y="151" text-anchor="middle" font-family="Liberation Sans" '
            'font-style="italic" font-size="14.6667" fill="#000000">'
            'a daytime community center for active adults</text>')
@@ -68,7 +80,7 @@ SITES = {
 
 
 def svg_for(site):
-    body = rect(0, 0, W, H, '#ffffff') + ''.join(SITES[site]) + wordmark()
+    body = rect(0, 0, W, H, '#ffffff') + ''.join(SITES[site]) + wordmark(site)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" '
             f'viewBox="0 0 {W} {H}">{body}</svg>')
 
