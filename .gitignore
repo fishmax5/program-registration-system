@@ -2,3 +2,4 @@
 Code.bundle.gs
 node_modules/
 .clasp.json
+__pycache__/
