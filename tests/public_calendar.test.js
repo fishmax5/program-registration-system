@@ -528,7 +528,27 @@ ok('the tile opens the details panel rather than the form',
   && html.indexOf("window.open(url, '_blank', 'noopener')") === -1);
 ok('...which says whether it is open, and which panel it controls',
   html.indexOf("card.setAttribute('aria-expanded'") !== -1
-  && html.indexOf("card.setAttribute('aria-controls', detailId(group.key))") !== -1);
+  && html.indexOf("card.setAttribute('aria-controls', detailId(panelKeyOf(group)))") !== -1);
+// The day list (Dec 2026): the page OPENS by day, and "By program" is one tap.
+ok('the page opens on the day list, with By day / By program buttons',
+  html.indexOf("var view = { days: 7, location: '', q: '', layout: 'day' };") !== -1
+  && html.indexOf('id="lday" onclick="setLayout(\'day\')"') !== -1
+  && html.indexOf('id="lprogram" onclick="setLayout(\'program\')"') !== -1);
+ok('...a browser remembers the layout it was last on, and an old saved choice without one opens by day',
+  html.indexOf("if (saved.layout === 'day' || saved.layout === 'program') view.layout = saved.layout;") !== -1
+  && html.indexOf('JSON.stringify({ days: view.days, location: view.location, layout: view.layout })') !== -1);
+ok('...each day is a heading over its sessions, walked in the snapshot\'s date-then-time order',
+  html.indexOf("el('h2', 'dayhead')") !== -1 && html.indexOf('visible().forEach(function (s) {') !== -1);
+ok('...a row\'s Sign up is that session\'s own form link, and a row with no form says why instead',
+  html.indexOf("var link = el('a', 'dgo' + (full ? ' warn' : ''), full ? 'Waiting list' : 'Sign up');") !== -1
+  && html.indexOf('link.href = s.url;') !== -1
+  && html.indexOf("words = s.state === 'none' ? 'No sign-up needed' : (s.state === 'soon' ? 'Sign-up opens soon' : '');") !== -1);
+ok('...a row opens its program\'s details panel, and only the row tapped is open',
+  html.indexOf('toggleDetails(group, row)') !== -1
+  && html.indexOf("panelKey: key + '@' + s.dateKey") !== -1
+  && html.indexOf('function panelKeyOf(group) { return group.panelKey || group.key; }') !== -1);
+ok('...and the day list is written with textContent like everything else',
+  html.indexOf('head.appendChild(document.createTextNode(day.label));') !== -1);
 ok('...closes with Escape and a Close button, handing focus back to the tile',
   html.indexOf("event.key === 'Escape'") !== -1 && html.indexOf("'dclose', 'Close'") !== -1
   && html.indexOf('if (returnFocus) card.focus();') !== -1);

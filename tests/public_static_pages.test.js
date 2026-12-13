@@ -245,20 +245,27 @@ async function browserHalf() {
 
   try {
     let t = await open(`${base}/index.html`);
+    // It opens on the day list (Dec 2026); "By program" is one tap away.
+    await t.page.waitForSelector('.drow', { timeout: 5000 });
+    const dayNames = await t.page.$$eval('.drow .name', els => els.map(e => e.textContent).sort());
+    ok('the page opens by day: today\'s sessions under a day heading, from the fetched JSON',
+      dayNames.join(',') === 'Chair Yoga,Tai Chi' && (await t.page.$$eval('.dayhead', els => els.length)) === 1);
+    if (dayNames.join(',') !== 'Chair Yoga,Tai Chi') console.log('     saw: ' + dayNames.join(','));
+    await t.page.click('#lprogram');
     await t.page.waitForSelector('.prog', { timeout: 5000 });
     const names = await t.page.$$eval('.prog .name', els => els.map(e => e.textContent).sort());
-    ok('the page draws one tile per program from the fetched JSON', names.join(',') === 'Chair Yoga,Tai Chi'); if (names.join(',') !== 'Chair Yoga,Tai Chi') console.log('     saw: ' + names.join(','));
+    ok('...and By program draws one tile per program', names.join(',') === 'Chair Yoga,Tai Chi'); if (names.join(',') !== 'Chair Yoga,Tai Chi') console.log('     saw: ' + names.join(','));
     ok('...the centre\'s introduction is there, unframed',
       (await t.page.textContent('#orgName')) === 'The Centre' && await t.page.isVisible('header'));
     ok('...and it threw nothing', t.errors.length === 0);
     await t.context.close();
 
     t = await open(`${base}/index.html?embed=1&building=narberth&span=month&q=yoga`);
-    await t.page.waitForSelector('.prog', { timeout: 5000 });
+    await t.page.waitForSelector('.drow', { timeout: 5000 });
     ok('embed: the header is hidden and the class was on before the first paint',
       !(await t.page.isVisible('header')) && (await t.page.evaluate(() => document.documentElement.className)).indexOf('is-embed') !== -1);
     ok('...a pinned building (any case) is resolved against the buildings in the data and its pills are gone',
-      (await t.page.$$eval('.prog .name', els => els.map(e => e.textContent))).join(',') === 'Chair Yoga'
+      Array.from(new Set(await t.page.$$eval('.drow .name', els => els.map(e => e.textContent)))).join(',') === 'Chair Yoga'
       && !(await t.page.isVisible('#locbar')));
     ok('...?span=month is the pressed range, ?q= is in the box and shown',
       (await t.page.getAttribute('#r31', 'aria-pressed')) === 'true'
@@ -266,7 +273,7 @@ async function browserHalf() {
     await t.context.close();
 
     t = await open(`${base}/index.html`);
-    await t.page.waitForSelector('.prog');
+    await t.page.waitForSelector('.drow');
     ok('two buildings, nothing pinned: the building pills are offered',
       (await t.page.$$eval("#locbar button", els => els.length)) === 3);
     const tilesBefore = hits.length;
@@ -276,11 +283,11 @@ async function browserHalf() {
 
     // Refresh brings in a newer file without a reload.
     t = await open(`${base}/index.html`);
-    await t.page.waitForSelector('.prog');
+    await t.page.waitForSelector('.drow');
     state.sessions = state.sessions.concat([row(0, 'Mah Jongg', 'Narberth')]);
     state.builtAt += 1000;
     await t.page.click('#refresh');
-    await t.page.waitForFunction(() => document.querySelectorAll('.prog').length === 3, null, { timeout: 5000 });
+    await t.page.waitForFunction(() => document.querySelectorAll('.drow').length === 3, null, { timeout: 5000 });
     ok('Refresh picks up a newer file in place (no navigation)', (await t.page.url()).endsWith('/index.html'));
     state.sessions = state.sessions.slice(0, 5);
     await t.context.close();
