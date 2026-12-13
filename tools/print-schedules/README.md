@@ -10,7 +10,9 @@ or PDFs, so a GitHub Action in that repository does it.
 
 1. Copy `render_print.py` to `.github/render_print.py`.
 2. Copy `render-print.yml` to `.github/workflows/render-print.yml`.
-3. Commit. It runs whenever a `print/*.svg` file changes, and can be run by
+3. Copy the two files in `backgrounds/` to `print/backgrounds/` (the default
+   monthly backgrounds; see below).
+4. Commit. It runs whenever a `print/*.svg` file changes, and can be run by
    hand from the Actions tab.
 
 It needs no secrets: it uses the workflow's own token to commit the PNG and
@@ -26,6 +28,17 @@ Every page is built twice:
   or post. With no background set it is on white.
 - `NAME-overlay.svg` (and its PNG): the text, grid, labels and tinted squares
   alone on a transparent page, to drop onto any design by hand.
+
+The monthly pages use `monthly-{site}.png` by default: `monthly-narberth.png`
+and `monthly-ashbridge.png` in `backgrounds/` here. They are Max's monthly
+calendar from Canva with the dates and programs taken off ("Monthly Calendar
+Background (for the see-through layer)", design DAHdovO2z4g), its grid panel
+lined up with the layer's weekday bar and day squares (x 30 to 1025, y 166 to
+742). `make_backgrounds.py` draws them from that design's shapes, because
+Canva's download links can't be reached from the build machine. To use Canva's
+own export instead, download each page as PNG and save it over the same name
+in `print/backgrounds/`. Every page also has white under its background, so a
+missing file prints on white instead of failing.
 
 Put background art in the Pages repository under `print/backgrounds/`, at
 these sizes (pixels, or the same shape larger):

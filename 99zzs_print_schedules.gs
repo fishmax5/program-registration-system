@@ -69,7 +69,9 @@ const PRINT_SCHEDULES_DEFAULTS = {
   appealUrl: 'https://givebutter.com/c/nh-annual-appeal-2026-27-o5ldiw',
   appealLabel: 'Annual Appeal',
   sites: ['Narberth', 'Ashbridge'],
-  backgrounds: { monthly: '', weekly: '', letter: '' },
+  // Monthly pages default to the Canva-made backgrounds that ship with the
+  // builder (tools/print-schedules/backgrounds/, copied into print/backgrounds/).
+  backgrounds: { monthly: 'monthly-{site}.png', weekly: '', letter: '' },
   overlay: {}
 };
 
@@ -204,9 +206,10 @@ function printBackgroundHref_(spec, site, layout) {
  * background is set), which is the one to print.
  */
 function printPagePair_(w, h, title, layer, look, bgHref) {
-  const back = bgHref
+  // White first, so a background file that is missing still prints cleanly.
+  const back = `<rect width="${w}" height="${h}" fill="#ffffff"/>` + (bgHref
     ? `<image x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="xMidYMid slice" href="${printEsc_(bgHref)}" xlink:href="${printEsc_(bgHref)}"/>`
-    : `<rect width="${w}" height="${h}" fill="#ffffff"/>`;
+    : '');
   return {
     overlay: printSvgDocument_(w, h, `${title} (overlay)`, layer, look),
     page: printSvgDocument_(w, h, title, back + layer, look)

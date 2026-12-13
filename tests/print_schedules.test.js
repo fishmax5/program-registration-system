@@ -279,6 +279,13 @@ check('overlay: see-through layer, background page, and safe settings', () => {
   assert.ok(get(withBg, 'weekly-ashbridge-2026-12-14.svg').includes('href="https://example.org/a.png?x=1&amp;y=2"'));
   assert.ok(!/<image/.test(get(withBg, 'weekly-ashbridge-2026-12-14-letter.svg')));
   assert.ok(!/<image/.test(get(withBg, 'weekly-ashbridge-2026-12-14-overlay.svg')));
+  // The monthly pages default to the Canva-made backgrounds, on white in case a file is missing.
+  assert.strictEqual(K('PRINT_SCHEDULES_DEFAULTS').backgrounds.monthly, 'monthly-{site}.png');
+  const byDefault = P.printBuildScheduleFiles_(ev, '2026-12-13', { backgrounds: K('PRINT_SCHEDULES_DEFAULTS').backgrounds });
+  const narb = get(byDefault, 'monthly-narberth-2027-01.svg');
+  assert.ok(/<rect width="1056" height="816" fill="#ffffff"\/><image [^>]*href="backgrounds\/monthly-narberth.png"/.test(narb), 'white then image');
+  assert.ok(get(byDefault, 'monthly-ashbridge-2026-12-compact.svg').includes('href="backgrounds/monthly-ashbridge.png"'));
+  assert.ok(!/<image/.test(get(byDefault, 'weekly-ashbridge-2026-12-14.svg')), 'weekly stays on white');
   // Overrides are taken only when they read as colors; highlights can be turned off.
   const look = P.printLook_({ overlay: { ink: 'red;}', grid: '#000 0.4', textOpacity: 3, highlights: { closed: 'none', everyWeek: '"><x' } } });
   assert.strictEqual(look.ink, '#111111');
