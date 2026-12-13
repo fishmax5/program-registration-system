@@ -52,11 +52,15 @@ these sizes (pixels, or the same shape larger):
 Name the files in the menu's third step (for example `monthly month-{site}.png`;
 `{site}` becomes `narberth` or `ashbridge`, `{layout}` becomes `full` or
 `compact`). The monthly header's middle (about x 250 to 800, y 15 to 155) is
-left clear for the art; the label cards sit at the left and right.
+left clear for the art. The labels at the left (NEW HORIZONS, the site, the
+month, CALENDAR) and right (address, phone, website) are drawn the way Max's
+Canva calendar has them: no cards behind them, the same places and sizes,
+brown at Narberth and green at Ashbridge, in a narrowed bold face that matches
+the background's wordmark. Text is solid by default (`textOpacity` 1).
 
 Colors and see-through amounts can be changed without code by adding an
 `overlay` object to the `PRINT_SCHEDULES_SETTINGS_V1` script property, for
-example `"overlay": {"textOpacity": 1, "panel": "#ffffff 0.7",
+example `"overlay": {"textOpacity": 0.92, "panel": "#ffffff 0.7",
 "highlights": {"closed": "#ff2828 0.3", "everyWeek": "none"}}`. The keys are
 in `PRINT_OVERLAY_DEFAULTS`.
 

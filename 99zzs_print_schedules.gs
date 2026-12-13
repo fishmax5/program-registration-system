@@ -78,18 +78,20 @@ const PRINT_SCHEDULES_DEFAULTS = {
 const PRINT_SITE_INFO = {
   Narberth: {
     slug: 'narberth', upper: 'NARBERTH', place: 'NARBERTH', line2: '100 CONWAY AVE',
-    address: '100 Conway Ave, Narberth, PA 19072', accent: '#c9971c'
+    address: '100 Conway Ave, Narberth, PA 19072', accent: '#c9971c',
+    headerInk: '#6b2e0e', headerPlace: ['100 CONWAY AVE']
   },
   Ashbridge: {
     slug: 'ashbridge', upper: 'ASHBRIDGE', place: 'ASHBRIDGE HOUSE', line2: 'BRYN MAWR',
-    address: 'Ashbridge House, 1301 Montgomery Ave, Bryn Mawr, PA 19010', accent: '#3f8f3a'
+    address: 'Ashbridge House, 1301 Montgomery Ave, Bryn Mawr, PA 19010', accent: '#3f8f3a',
+    headerInk: '#304902', headerPlace: ['ASHBRIDGE HOUSE', 'BRYN MAWR']
   }
 };
 // The pages are a see-through LAYER (text, grid, labels and tinted squares)
 // that goes on top of a background Max designs. Each paint is "#color opacity"
 // (or "none"), so the office can retune it from Script Properties without code.
 const PRINT_OVERLAY_DEFAULTS = {
-  textOpacity: 0.92,
+  textOpacity: 1,                 // solid text (Max, Dec 13)
   ink: '#111111', labelInk: '#1c4a44', red: '#e01b1b',
   panel: '#ffffff 0.55',          // every day square, and the label cards
   grid: '#1c4a44 0.7',            // grid lines
@@ -269,7 +271,14 @@ function printNum_(n) {
 /** One <text> element. opts: size, bold, fill, anchor, italic, spacing. */
 function printText_(x, y, text, opts) {
   const o = opts || {};
-  const attrs = [`x="${printNum_(x)}"`, `y="${printNum_(y)}"`, `font-size="${printNum_(o.size || 12)}"`];
+  // scaleX narrows the letters (the Canva header labels); the text is then
+  // drawn at 0,0 inside a transform so the scale doesn't move it.
+  const sx = o.scaleX && o.scaleX !== 1 ? o.scaleX : 0;
+  const attrs = sx
+    ? [`x="0"`, `y="0"`, `transform="translate(${printNum_(x)} ${printNum_(y)}) scale(${printNum_(sx)} 1)"`]
+    : [`x="${printNum_(x)}"`, `y="${printNum_(y)}"`];
+  attrs.push(`font-size="${printNum_(o.size || 12)}"`);
+  if (o.family) attrs.push(`font-family="${o.family}"`);
   if (o.bold !== false) attrs.push('font-weight="bold"');
   if (o.italic) attrs.push('font-style="italic"');
   if (o.anchor) attrs.push(`text-anchor="${o.anchor}"`);
@@ -974,24 +983,44 @@ function printDrawLines_(lines, size, x, top, height, opts) {
     { size, fill: line.red ? (o.red || PRINT_COLORS.red) : (o.ink || PRINT_COLORS.ink), anchor: o.anchor })).join('');
 }
 
-/** The rebuilt header: month card, title with sun, and the site's address card. */
+// The header labels as Max's Canva calendar has them (Dec 13: "keep the
+// original labels on the header from canva"): no cards, the same places,
+// sizes and colors, in the same narrowed bold face as the background's
+// NEW HORIZONS wordmark. tops/heights are Canva's text boxes on the 1056x816 page.
+const PRINT_HEADER_FONT = "'DejaVu Sans', 'Liberation Sans', Arial, Helvetica, sans-serif";
+const PRINT_HEADER_SCALE = 0.85;
+const PRINT_HEADER = {
+  Narberth: { left: 178.2, right: 880, place: [53.6, 20, 1.2], phone: 72.6, web: 106 },
+  Ashbridge: { left: 176.8, right: 880, place: [48.4, 18.67, 1.08], phone: 90.1, web: 123.5 }
+};
+
+/** One header label, centered on cx, its Canva box top at `top`; shrinks to fit maxW. */
+function printHeaderLabel_(cx, top, text, size, fill, maxW) {
+  // DejaVu Sans Bold runs up to ~1.27x Liberation Sans Bold's widths.
+  const est = printTextWidth_(text, size) * 1.27 * PRINT_HEADER_SCALE;
+  const fit = est > maxW ? size * maxW / est : size;
+  return printText_(cx, top + fit * 0.98, text,
+    { size: fit, anchor: 'middle', fill, family: PRINT_HEADER_FONT, scaleX: PRINT_HEADER_SCALE });
+}
+
+/** The header labels: NEW HORIZONS / site / MON YYYY / CALENDAR, and the address side. */
 function printMonthlyHeader_(site, y, m, look) {
-  // Labels only: the art (sun, title, colors) is the background's. Two cards
-  // carry what changes with the month and the site; the middle is left clear.
+  // Labels only: the art (arches, wordmark, colors) is the background's.
   const info = PRINT_SITE_INFO[site];
-  const ink = look.labelInk;
+  const at = PRINT_HEADER[site] || PRINT_HEADER.Ashbridge;
+  const brown = info.headerInk || look.labelInk;
+  const black = look.ink;
   const mon = PRINT_MONTHS[m - 1].slice(0, 3).toUpperCase();
   const out = [];
-  out.push(printRect_(30, 16, 214, 136, look.panel, 'rx="12"'));
-  out.push(printText_(137, 44, 'NEW HORIZONS', { size: 13, fill: ink, anchor: 'middle', spacing: 2 }));
-  out.push(printText_(137, 74, info.upper, { size: printTextWidth_(info.upper, 26) > 190 ? 20 : 26, anchor: 'middle', fill: info.accent }));
-  out.push(printText_(137, 114, `${mon} ${y}`, { size: 36, anchor: 'middle', fill: ink }));
-  out.push(printText_(137, 139, 'CALENDAR', { size: 15, anchor: 'middle', fill: ink, spacing: 4 }));
-  out.push(printRect_(812, 16, 214, 136, look.panel, 'rx="12"'));
-  out.push(printText_(919, 52, info.place, { size: printTextWidth_(info.place, 19) > 196 ? 16 : 19, anchor: 'middle', fill: info.accent }));
-  out.push(printText_(919, 78, info.line2, { size: 15, anchor: 'middle', fill: ink, spacing: 1 }));
-  out.push(printText_(919, 110, PRINT_PHONE, { size: 19, anchor: 'middle', fill: ink }));
-  out.push(printText_(919, 136, PRINT_WEBSITE, { size: 12.5, anchor: 'middle', fill: ink }));
+  out.push(printHeaderLabel_(at.left, 27.7, 'NEW HORIZONS', 19.94, brown, 246));
+  out.push(printHeaderLabel_(at.left, 51.1, info.upper, 38.2, black, 262));
+  out.push(printHeaderLabel_(at.left, 89.4, `${mon} ${y}`, 38.2, black, 290));
+  out.push(printHeaderLabel_(at.left, 133.1, 'CALENDAR', 19.94, brown, 246));
+  const [placeTop, placeSize, placeLh] = at.place;
+  (info.headerPlace || [info.place]).forEach((line, i) =>
+    out.push(printHeaderLabel_(at.right, placeTop + i * placeSize * placeLh, line, placeSize, brown, 330)));
+  out.push(printHeaderLabel_(at.right, at.phone, PRINT_PHONE, 33.5, black, 322));
+  out.push(printHeaderLabel_(at.right, at.web, PRINT_WEBSITE, 17.33, brown, 336));
   return out.join('');
 }
 
