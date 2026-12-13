@@ -79,6 +79,24 @@ one saves the PNG under a plain name such as
 exactly 1080 × 1350, Instagram's portrait size. The buttons show once the
 Action has made the PNGs.
 
+## Phone slides, large print
+
+For each site and month the builder also makes a set of phone slides
+(`phone-{site}-{YYYY-MM}-NN.svg`, 1080 × 1350, PNG at exactly that size) for
+people who read the calendar on a phone:
+
+- Slide 1 is the month at a glance: closed days, weekend and evening events,
+  and cancellations grouped by program.
+- Then each weekday, with the light days of one week sharing a slide and a
+  day too long for one slide split in two. Weeks never mix.
+- Program text is 34 px, solid dark on a plain light panel, with times on the
+  left. Tags are in plain words ("open to all", "On Zoom", "In person + Zoom",
+  "Glee Club is cancelled"), and evening times say PM.
+- Every slide has the website, the phone number and "N of M".
+
+The gallery lists each set under "Phone slides, large print", in order. A post
+holds at most 20 pictures, so a longer month is shown as two posts.
+
 ## Turning the schedules on
 
 In the sheet: Sign-In & Door → Printed Schedules on GitHub Pages… The public

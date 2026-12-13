@@ -49,9 +49,9 @@ def install_fonts():
 install_fonts()
 
 
-# The weekly social flyer is drawn at Instagram's own portrait size; everything
+# The weekly social flyer and the phone slides are drawn at Instagram's own portrait size; everything
 # else at 2x for sharp printing and zooming.
-SOCIAL = re.compile(r'^weekly-[a-z]+-\d{4}-\d{2}-\d{2}\.svg$')
+SOCIAL = re.compile(r'^(?:weekly-[a-z]+-\d{4}-\d{2}-\d{2}|phone-[a-z]+-\d{4}-\d{2}-\d{2})\.svg$')
 
 
 def fetcher_for(folder):

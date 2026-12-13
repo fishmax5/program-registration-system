@@ -1348,6 +1348,312 @@ function printWeeklySvg_(plan, monday, site, settings) {
 }
 
 // ----------------------------------------------------------------------------
+// Phone slides for seniors — 1080 × 1350 portrait, one month as a set to swipe
+// (Max, Dec 13). Large solid text on a plain panel, plain words, and the
+// website and phone number on every slide, so each slide stands alone.
+// ----------------------------------------------------------------------------
+
+const PRINT_PHONE_SLIDES = {
+  W: 1080, H: 1350, top: 275, bottom: 1160, left: 80, titleX: 390, titleW: 610,
+  size: 34, pitch: 42, tagSize: 28, labelH: 78, blockGap: 10, maxPerPost: 20,
+  tail: 30, // the last row's space below its text, which may run into the panel's edge
+  ink: '#111111', red: '#c0201b', teal: '#1c4a44',
+  colors: {
+    Narberth: { band: '#f7bf6f', arch: '#ffe083', panel: '#fff9e8', ink: '#6b2e0e', rule: '#ead9b4' },
+    Ashbridge: { band: '#b8db96', arch: '#d5ebc8', panel: '#fbfff8', ink: '#304902', rule: '#cfdcc8' }
+  }
+};
+// Bracket tags in plain words; anything else in brackets is shown lower case.
+const PRINT_PHONE_TAGS = {
+  'open to all': 'open to all', waitlisting: 'waiting list only', 'current students only': 'current students',
+  'time change': 'new time', waitlist: 'waiting list'
+};
+const PRINT_PHONE_WORDS = [[/\bHealth Zoom\b/g, 'Health Talk'], [/ w\/ /g, ' with '], [/\s*&\s*/g, ' & ']];
+
+/** "10:30 AM", for times shown without the day's grid around them. */
+function printPhoneClock_(min) {
+  return `${printClock_(min)} ${min >= 720 ? 'PM' : 'AM'}`;
+}
+
+function printPhoneTitle_(item) {
+  let t = item.red ? String(item.title).replace(/^No\s+/, '') : String(item.title);
+  t = t.replace(/\s*\(Week \d+\s*\/\s*\d+\)/gi, '');
+  let lead = '';
+  t = t.replace(/\[\s*OFFSITE\s*(?:@\s*([^\]]+))?\]\s*/i, (m, place) => {
+    lead = place ? `At ${place.trim()}: ` : 'Off site: ';
+    return '';
+  });
+  const notes = [];
+  t = t.replace(/\s*\[([^\]]+)\]\s*/g, (m, tag) => {
+    const k = tag.trim().toLowerCase();
+    notes.push(PRINT_PHONE_TAGS[k] || k);
+    return ' ';
+  });
+  PRINT_PHONE_WORDS.forEach(([re, to]) => { t = t.replace(re, to); });
+  t = lead + t.replace(/\s+/g, ' ').trim();
+  if (notes.length) t += ` (${notes.join(', ')})`;
+  return item.red ? `${t} is cancelled` : t;
+}
+
+/** One program as rows to draw, with its height. */
+function printPhoneRow_(item) {
+  const S = PRINT_PHONE_SLIDES;
+  const lines = printWrap_(printPhoneTitle_(item), S.size, S.titleW);
+  const tag = item.red ? '' : item.hybrid ? 'In person + Zoom' : item.zoom ? 'On Zoom' : '';
+  const time = item.allDay ? 'All day' : printItemTime_(item).replace('–', ' – ') +
+    (item.startMin >= 17 * 60 ? ' PM' : '');
+  return { time, lines, tag, red: item.red, h: 44 + lines.length * S.pitch + (tag ? 36 : 0) };
+}
+
+function printPhoneDayName_(day, long) {
+  const p = printParseDay_(day);
+  const wd = PRINT_WEEKDAYS[printWeekday_(day)];
+  return long ? `${wd}, ${PRINT_MONTHS[p.m - 1]} ${p.d}` : `${wd}, ${PRINT_MONTHS[p.m - 1].slice(0, 3)} ${p.d}`;
+}
+
+/** "Center Closed – Parking Lot Work" → "Parking Lot Work"; "" when no reason is given. */
+function printPhoneClosedReason_(text) {
+  return String(text).replace(/^\s*(?:the\s+)?cent(?:er|re)\s+(?:is\s+)?closed\b\s*(?:for\b|due to\b)?[\s–—:,-]*/i, '').trim();
+}
+
+/** The blocks of one day: [{ label, rows | closed, h }], split if a day can't fit one slide. */
+function printPhoneDayBlocks_(plan, day) {
+  const S = PRINT_PHONE_SLIDES;
+  const room = S.bottom - S.top;
+  const closed = plan.closed[day];
+  if (closed) {
+    const why = printPhoneClosedReason_(closed.text);
+    const lines = ['Center closed'].concat(why ? printWrap_(why, 38, 900) : []);
+    return [{ day, days: [day], why, closed: lines, h: S.labelH + lines.length * 50 + 20 }];
+  }
+  const rows = (plan.days[day] || []).map(printPhoneRow_);
+  if (!rows.length) return [];
+  const blocks = [];
+  let cur = null;
+  rows.forEach(r => {
+    if (!cur || cur.h + r.h - S.tail > room) { cur = { day, days: [day], rows: [], h: S.labelH }; blocks.push(cur); }
+    cur.rows.push(r); cur.h += r.h;
+  });
+  blocks.forEach((b, i) => { b.part = blocks.length > 1 ? [i + 1, blocks.length] : null; });
+  return blocks;
+}
+
+/** Packs a month's days into slides, never mixing weeks. */
+function printPhoneDaySlides_(plan, y, m) {
+  const S = PRINT_PHONE_SLIDES;
+  const room = S.bottom - S.top;
+  const slides = [];
+  let cur = null, week = '';
+  for (let d = 1; d <= printDaysInMonth_(y, m); d++) {
+    const day = printDayKey_(y, m, d);
+    const wd = printWeekday_(day);
+    if (wd === 0 || wd === 6) continue;
+    printPhoneDayBlocks_(plan, day).forEach(block => {
+      const monday = printMondayOf_(day);
+      // Closed days in a row, for the same reason, share one block.
+      const prev = cur && monday === week ? cur.blocks[cur.blocks.length - 1] : null;
+      if (prev && prev.closed && block.closed && prev.why === block.why &&
+          printAddDays_(prev.days[prev.days.length - 1], 1) === day) {
+        prev.days.push(day);
+        return;
+      }
+      const add = cur ? S.blockGap + block.h : block.h;
+      if (!cur || monday !== week || block.part || cur.blocks[0].part || cur.h + add - S.tail > room) {
+        cur = { blocks: [], h: 0 }; slides.push(cur); week = monday;
+        cur.h = block.h;
+      } else cur.h += add;
+      cur.blocks.push(block);
+    });
+  }
+  return slides;
+}
+
+function printPhoneFrame_(site, title1, title2, page, total) {
+  const S = PRINT_PHONE_SLIDES, C = S.colors[site];
+  const fit = (text, size, maxW) => {
+    const est = printTextWidth_(text, size) * 1.2;
+    return est > maxW ? size * maxW / est : size;
+  };
+  const head = (y, text, size, fill) => printText_(540, y, text,
+    { size: fit(text, size, 960), anchor: 'middle', fill, family: PRINT_HEADER_FONT, bold: false });
+  return [
+    `<rect width="${S.W}" height="${S.H}" fill="${C.arch}"/>`,
+    `<rect width="${S.W}" height="250" fill="${C.band}"/>`,
+    `<path d="M0 250 C0 95 240 30 540 30 C840 30 1080 95 1080 250 Z" fill="${C.arch}"/>`,
+    head(92, `NEW HORIZONS · ${PRINT_SITE_INFO[site].upper}`, 30, C.ink),
+    head(170, title1, 64, S.ink),
+    head(225, title2, 34, C.ink),
+    `<rect x="40" y="265" width="1000" height="905" rx="22" fill="${C.panel}"/>`,
+    `<rect x="0" y="1190" width="${S.W}" height="160" fill="${S.teal}"/>`,
+    printText_(540, 1250, `Full calendar: ${PRINT_WEBSITE.replace(/^www\./, '')}`, { size: 34, anchor: 'middle', fill: '#ffffff' }),
+    printText_(540, 1300, `Questions? Call ${PRINT_PHONE}`, { size: 34, anchor: 'middle', fill: '#ffffff' }),
+    printText_(1040, 1335, `${page} of ${total}`, { size: 22, anchor: 'end', fill: '#cfe3dc' })
+  ].join('');
+}
+
+function printPhoneDaySlideBody_(site, slide) {
+  const S = PRINT_PHONE_SLIDES, C = S.colors[site];
+  const out = [];
+  const single = slide.blocks.length === 1;
+  let y = S.top;
+  slide.blocks.forEach((b, i) => {
+    if (i) y += S.blockGap;
+    let label = printPhoneDayName_(b.day);
+    if (b.days.length > 1) {
+      const a = printParseDay_(b.days[0]), z = printParseDay_(b.days[b.days.length - 1]);
+      const join = b.days.length === 2 ? 'and' : 'to';
+      label = `${PRINT_WEEKDAYS[printWeekday_(b.days[0])]} ${join} ${PRINT_WEEKDAYS[printWeekday_(b.days[b.days.length - 1])]}, ` +
+        `${PRINT_MONTHS[a.m - 1].slice(0, 3)} ${a.d}${b.days.length === 2 ? ' and ' : '–'}${z.d}`;
+    }
+    if (single && b.rows) {
+      const n = b.rows.filter(r => !r.red).length;
+      if (n) label = `${n} program${n === 1 ? '' : 's'}`;
+    }
+    if (b.part && b.part[0] > 1) label += ', continued';
+    out.push(printText_(S.left, y + 52, label, { size: 44, fill: C.ink, family: PRINT_HEADER_FONT, bold: false }));
+    y += S.labelH;
+    if (b.closed) {
+      b.closed.forEach(ln => { out.push(printText_(S.left, y + 40, ln, { size: 38, fill: S.red })); y += 50; });
+      y += 20;
+      return;
+    }
+    b.rows.forEach(r => {
+      const col = r.red ? S.red : S.ink;
+      out.push(`<line x1="${S.left}" x2="1000" y1="${printNum_(y)}" y2="${printNum_(y)}" stroke="${C.rule}" stroke-width="2"/>`);
+      out.push(printText_(S.left, y + 40, r.time, { size: S.size, fill: col }));
+      r.lines.forEach((ln, k) => out.push(printText_(S.titleX, y + 40 + k * S.pitch, ln, { size: S.size, fill: col })));
+      if (r.tag) out.push(printText_(S.titleX, y + 40 + r.lines.length * S.pitch, r.tag, { size: S.tagSize, fill: S.teal }));
+      y += r.h;
+    });
+  });
+  return out.join('');
+}
+
+function printPhoneSlideTitles_(slide) {
+  const days = [];
+  slide.blocks.forEach(b => b.days.forEach(d => { if (days.indexOf(d) < 0) days.push(d); }));
+  const a = printParseDay_(days[0]), z = printParseDay_(days[days.length - 1]);
+  const wd = k => PRINT_WEEKDAYS[printWeekday_(k)].toUpperCase();
+  const month = PRINT_MONTHS[a.m - 1];
+  if (days.length === 1) {
+    const part = slide.blocks[0].part;
+    return [wd(days[0]), `${month} ${a.d}${part ? ` (${part[0]} of ${part[1]})` : ''}`];
+  }
+  if (days.length === 2) return [`${wd(days[0])} + ${wd(days[1])}`, `${month} ${a.d} and ${z.d}`];
+  return [`${wd(days[0])} TO ${wd(days[days.length - 1])}`, `${month} ${a.d} to ${z.d}`];
+}
+
+/** The cover: closed days, weekend and evening events, and cancellations. */
+function printPhoneCoverBody_(plan, y, m, site) {
+  const S = PRINT_PHONE_SLIDES, C = S.colors[site];
+  const first = printDayKey_(y, m, 1), last = printDayKey_(y, m, printDaysInMonth_(y, m));
+  const inMonth = k => k >= first && k <= last;
+  const reason = printPhoneClosedReason_;
+  const sections = [];
+
+  const closedDays = Object.keys(plan.closed).filter(inMonth).sort();
+  const runs = [];
+  closedDays.forEach(day => {
+    const why = reason(plan.closed[day].text);
+    const prev = runs[runs.length - 1];
+    let next = prev && printAddDays_(prev.to, 1);
+    while (next && (printWeekday_(next) === 0 || printWeekday_(next) === 6)) next = printAddDays_(next, 1);
+    if (prev && next === day && prev.why === why) prev.to = day;
+    else runs.push({ from: day, to: day, why });
+  });
+  if (runs.length) {
+    sections.push({ head: 'Center closed', lines: runs.map(r => ({
+      text: `${printPhoneDayName_(r.from, true)}${r.to !== r.from ? ` to ${printPhoneDayName_(r.to, true)}` : ''}${r.why ? ` (${r.why})` : ''}`,
+      fill: S.red
+    })) });
+  }
+
+  const special = plan.weekend.filter(it => inMonth(it.day) && !it.red);
+  Object.keys(plan.days).filter(inMonth).forEach(day => plan.days[day].forEach(it => {
+    if (!it.red && !it.allDay && it.startMin >= 17 * 60) special.push(it);
+  }));
+  special.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.startMin - b.startMin));
+  if (special.length) {
+    const lines = [];
+    special.forEach((it, i) => {
+      if (i) lines.push({ text: '', gap: true });
+      const when = it.allDay ? '' : `, ${printPhoneClock_(it.startMin)} – ${printPhoneClock_(it.endMin)}`;
+      lines.push({ text: `${printPhoneDayName_(it.day)}${when}`, fill: S.ink });
+      lines.push({ text: printPhoneTitle_(it), fill: S.ink });
+    });
+    sections.push({ head: 'Special events', lines });
+  }
+
+  // One line per program: "Glee Club: Dec 10 and 17".
+  const byProgram = {}, order = [];
+  Object.keys(plan.days).filter(inMonth).sort().forEach(day => plan.days[day].forEach(it => {
+    if (!it.red) return;
+    const name = printPhoneTitle_(it).replace(/ is cancelled$/, '');
+    if (!byProgram[name]) { byProgram[name] = []; order.push(name); }
+    byProgram[name].push(printParseDay_(day).d);
+  }));
+  const mon = PRINT_MONTHS[m - 1].slice(0, 3);
+  const dayList = ds => ds.length === 1 ? `${ds[0]}` : `${ds.slice(0, -1).join(', ')} and ${ds[ds.length - 1]}`;
+  if (order.length) {
+    sections.push({ head: 'Cancelled', lines: order.map(n => ({ text: `${n}: ${mon} ${dayList(byProgram[n])}`, fill: S.red })) });
+  }
+
+  if (!sections.length) sections.push({ head: 'All programs as usual', lines: [] });
+
+  // Lay out, wrapping long lines; if the cover runs out of room, the rest of a
+  // list becomes "and N more" (each day's slide still shows them).
+  const out = [];
+  let yy = S.top + 55;
+  const tipY = S.bottom - 10;
+  const room = tipY - 58;
+  sections.forEach(sec => {
+    if (yy + 58 + 48 > room) return;
+    out.push(printText_(S.left, yy, sec.head, { size: 44, fill: C.ink, family: PRINT_HEADER_FONT, bold: false }));
+    yy += 58;
+    for (let i = 0; i < sec.lines.length; i++) {
+      const ln = sec.lines[i];
+      if (ln.gap) { yy += 30; continue; }
+      const wrapped = printWrap_(ln.text, 36, 920);
+      const rest = sec.lines.slice(i + 1).some(l => !l.gap);
+      if (yy + wrapped.length * 48 + (rest ? 48 : 0) > room) {
+        const left = sec.lines.slice(i).filter(l => !l.gap).length;
+        out.push(printText_(S.left, yy, `and ${left} more (see each day)`, { size: 36, fill: S.ink }));
+        yy += 48;
+        break;
+      }
+      wrapped.forEach(w => { out.push(printText_(S.left, yy, w, { size: 36, fill: ln.fill })); yy += 48; });
+    }
+    yy += 24;
+  });
+  out.push(printText_(S.left, tipY, 'Swipe to see each day.', { size: 34, fill: S.teal }));
+  return out.join('');
+}
+
+/**
+ * Pure: a month's phone slides for one site, [{ svg }], cover first.
+ * notes lists anything staff should look at (too many slides for one post).
+ */
+function printPhoneSlides_(plan, y, m, site) {
+  const S = PRINT_PHONE_SLIDES;
+  const days = printPhoneDaySlides_(plan, y, m);
+  const total = days.length + 1;
+  const name = `New Horizons ${site} — ${PRINT_MONTHS[m - 1]} ${y}`;
+  const slides = [];
+  slides.push(printSvgDocument_(S.W, S.H, `${name}, phone slide 1 of ${total}`,
+    printPhoneFrame_(site, `${PRINT_MONTHS[m - 1].toUpperCase()} ${y}`, 'What to know this month', 1, total) +
+    printPhoneCoverBody_(plan, y, m, site)));
+  days.forEach((slide, i) => {
+    const [t1, t2] = printPhoneSlideTitles_(slide);
+    slides.push(printSvgDocument_(S.W, S.H, `${name}, phone slide ${i + 2} of ${total}`,
+      printPhoneFrame_(site, t1, t2, i + 2, total) + printPhoneDaySlideBody_(site, slide)));
+  });
+  const notes = total > S.maxPerPost
+    ? [{ day: printDayKey_(y, m, 1), why: `${total} phone slides, more than one post holds (${S.maxPerPost}); the page splits them into posts` }]
+    : [];
+  return { slides, notes };
+}
+
+// ----------------------------------------------------------------------------
 // Building every file
 // ----------------------------------------------------------------------------
 
@@ -1388,6 +1694,8 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
 
   sites.forEach(site => {
     const plan = printSitePlan_(events, site, from, to, 'monthly');
+    // The phone slides spell titles out, as the weekly flyer does.
+    const phonePlan = printSitePlan_(events, site, from, to, 'weekly');
     Object.keys(plan.closed).sort().forEach(day => once(manifest.closures, Object.assign({ day, site }, plan.closed[day])));
     plan.held.forEach(h => once(manifest.held, { day: h.day, site, title: h.title }));
     plan.checks.forEach(c => once(manifest.checks, { day: c.day, site, title: c.title, why: c.why }));
@@ -1410,6 +1718,13 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
         entry.sites[site][layout + 'Overlay'] = overlayName;
         built.notes.forEach(n => once(manifest.tight, { day: n.day, site, layout, why: n.why }));
       });
+      const phone = printPhoneSlides_(phonePlan, y, m, site);
+      entry.sites[site].phone = phone.slides.map((svg, i) => {
+        const name = `phone-${PRINT_SITE_INFO[site].slug}-${monthKey}-${('0' + (i + 1)).slice(-2)}.svg`;
+        files.push({ name, content: svg, kind: 'phone' });
+        return name;
+      });
+      phone.notes.forEach(n => once(manifest.tight, { day: n.day, site, layout: 'phone', why: n.why }));
     });
   });
 
@@ -1466,9 +1781,26 @@ function printGalleryHtml_(manifest) {
     post.push(postButton(`${site} · ${entry.label} calendar`, entry.sites[site].full, `NHSC ${site} ${entry.label} calendar`));
   }));
   const sections = [];
+  const phoneSets = [];
+  manifest.months.forEach(entry => Object.keys(entry.sites).forEach(site => {
+    const slides = entry.sites[site].phone || [];
+    if (!slides.length) return;
+    const buttons = slides.map((svg, i) => postButton(`${i + 1} of ${slides.length}`, svg,
+      `NHSC ${site} ${entry.label} phone ${('0' + (i + 1)).slice(-2)}`));
+    // A post holds at most PRINT_PHONE_SLIDES.maxPerPost pictures.
+    const per = PRINT_PHONE_SLIDES.maxPerPost;
+    for (let i = 0; i < buttons.length; i += per) {
+      const part = buttons.length > per ? ` · post ${i / per + 1} of ${Math.ceil(buttons.length / per)}` : '';
+      phoneSets.push(`<h3>${printEsc_(site)} · ${printEsc_(entry.label)}${part}</h3><div class="posts">${buttons.slice(i, i + per).join('')}</div>`);
+    }
+  }));
   if (post.length) {
     sections.push('<h2>Ready to post</h2><p class="meta" id="postnote">Tap a picture to save it. The pictures appear here a few minutes after the calendars change.</p>' +
       `<div class="posts">${post.join('')}</div>`);
+  }
+  if (phoneSets.length) {
+    sections.push('<h2>Phone slides, large print</h2><p class="meta">One month per set, cover first: save them in order and post them together so people can swipe.</p>' +
+      phoneSets.join(''));
   }
   manifest.months.forEach(entry => {
     const cards = [];
@@ -1494,7 +1826,7 @@ function printGalleryHtml_(manifest) {
 <title>New Horizons printed schedules</title>
 <style>
 body{font-family:Arial,Helvetica,sans-serif;margin:0;padding:24px;background:#f7f2e8;color:#1c3d3b}
-h1{margin:0 0 4px;font-size:26px}h2{font-size:19px;margin:28px 0 10px}
+h1{margin:0 0 4px;font-size:26px}h2{font-size:19px;margin:28px 0 10px}h3{font-size:16px;margin:16px 0 8px}
 .meta{color:#4b6461;font-size:14px;margin:0}
 .grid{display:flex;flex-wrap:wrap;gap:18px}
 figure{margin:0;background:#fff;border-radius:10px;padding:10px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
