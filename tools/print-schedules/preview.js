@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 // PREVIEW THE PRINTED SCHEDULES (99zzs) WITHOUT APPS SCRIPT.
 //
-//   node tools/print-schedules/preview.js EVENTS.json YYYY-MM-DD OUT_DIR
+//   node tools/print-schedules/preview.js EVENTS.json YYYY-MM-DD OUT_DIR [SETTINGS.json]
 //
+// SETTINGS.json (optional) is merged over the defaults, for example
+// { "backgrounds": { "monthly": "month.png" }, "overlay": { "textOpacity": 1 } }.
+// Background files go in OUT_DIR/backgrounds/.
 // EVENTS.json is a list of calendar events as the Google Calendar API gives
 // them, flattened: [{ cal: 'Narberth'|'Ashbridge'|'Zoom', title, allDay,
 // start, end }] where start/end are ISO date-times (or plain dates for all-day
@@ -14,9 +17,9 @@ const path = require('path');
 const vm = require('vm');
 const { readSource } = require('../../tests/helpers/source');
 
-const [eventsPath, today, outDir] = process.argv.slice(2);
+const [eventsPath, today, outDir, settingsPath] = process.argv.slice(2);
 if (!eventsPath || !/^\d{4}-\d{2}-\d{2}$/.test(today || '') || !outDir) {
-  console.error('usage: preview.js EVENTS.json YYYY-MM-DD OUT_DIR');
+  console.error('usage: preview.js EVENTS.json YYYY-MM-DD OUT_DIR [SETTINGS.json]');
   process.exit(2);
 }
 
@@ -48,7 +51,8 @@ vm.createContext(sandbox);
 vm.runInContext(`${readSource()}\n;this.__build = printBuildScheduleFiles_;`, sandbox, { filename: 'program.gs' });
 
 const settings = { allLinksUrl: 'https://www.newhorizonsseniorcenter.org/' };
-const built = sandbox.__build(events, today, Object.assign({}, settings));
+const extra = settingsPath ? JSON.parse(fs.readFileSync(settingsPath, 'utf8')) : {};
+const built = sandbox.__build(events, today, Object.assign({}, settings, extra));
 fs.mkdirSync(outDir, { recursive: true });
 built.files.forEach(f => fs.writeFileSync(path.join(outDir, f.name), f.content));
 console.log(`${built.files.length} files in ${outDir}`);

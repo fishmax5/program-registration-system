@@ -256,6 +256,44 @@ check('files: whole build is well-formed, escaped, clipped, and listed in print.
   assert.ok(manifest.tight.some(t => t.day === '2026-12-16'));
   assert.ok(!/guest|attendee|description|@/i.test(JSON.stringify(manifest)));
 });
+check('overlay: see-through layer, background page, and safe settings', () => {
+  const ev = [at('Ashbridge', '2026-12-14', '10:00', '11:00', 'Chair Yoga'), at('Ashbridge', '2026-12-15', '10:00', '11:00', 'No Book Club')];
+  const plain = P.printBuildScheduleFiles_(ev, '2026-12-13', {});
+  const names = Array.from(plain.files, f => f.name);
+  ['monthly-ashbridge-2026-12-overlay.svg', 'monthly-ashbridge-2026-12-compact-overlay.svg',
+    'weekly-ashbridge-2026-12-14-overlay.svg', 'weekly-ashbridge-2026-12-14-letter-overlay.svg']
+    .forEach(n => assert.ok(names.includes(n), `missing ${n}`));
+  const get = (b, n) => b.files.find(f => f.name === n).content;
+  const overlay = get(plain, 'monthly-ashbridge-2026-12-overlay.svg');
+  // The layer alone: no page fill, no image, translucent squares and text.
+  assert.ok(!/<rect width="1056" height="816"/.test(overlay) && !/<image/.test(overlay));
+  assert.ok(/fill="#ffffff" fill-opacity="0.55"/.test(overlay), 'panel tint');
+  assert.ok(/<style>text\{fill-opacity:0.92\}<\/style>/.test(overlay), 'text opacity');
+  assert.ok(/stroke="#1c4a44" stroke-opacity="0.7"/.test(overlay), 'grid');
+  // No background set: the page is the layer on white.
+  assert.ok(/<rect width="1056" height="816" fill="#ffffff"\/>/.test(get(plain, 'monthly-ashbridge-2026-12.svg')));
+  const withBg = P.printBuildScheduleFiles_(ev, '2026-12-13', {
+    backgrounds: { monthly: 'month-{site}-{layout}.png', weekly: 'https://example.org/a.png?x=1&y=2', letter: '' }
+  });
+  assert.ok(get(withBg, 'monthly-ashbridge-2026-12-compact.svg').includes('href="backgrounds/month-ashbridge-compact.png"'));
+  assert.ok(get(withBg, 'weekly-ashbridge-2026-12-14.svg').includes('href="https://example.org/a.png?x=1&amp;y=2"'));
+  assert.ok(!/<image/.test(get(withBg, 'weekly-ashbridge-2026-12-14-letter.svg')));
+  assert.ok(!/<image/.test(get(withBg, 'weekly-ashbridge-2026-12-14-overlay.svg')));
+  // Overrides are taken only when they read as colors; highlights can be turned off.
+  const look = P.printLook_({ overlay: { ink: 'red;}', grid: '#000 0.4', textOpacity: 3, highlights: { closed: 'none', everyWeek: '"><x' } } });
+  assert.strictEqual(look.ink, '#111111');
+  assert.strictEqual(look.grid, '#000 0.4');
+  assert.strictEqual(look.textOpacity, 0.92);
+  assert.strictEqual(look.highlights.closed, 'none');
+  assert.strictEqual(look.highlights.everyWeek, '#f2c94c 0.32');
+  assert.strictEqual(P.printRect_(0, 0, 5, 5, 'none'), '');
+  ['bg.png', 'a-{site}.jpg', 'https://x.org/b.svg'].forEach(v => assert.ok(P.printBackgroundOk_(v), v));
+  ['../bg.png', 'bg.gif', 'javascript:x.png', 'http://x.org/b.png', 'a b.png'].forEach(v => assert.ok(!P.printBackgroundOk_(v), v));
+  // The gallery offers each overlay, and a save-to-phone button per picture.
+  const html = get(plain, 'index.html');
+  assert.ok(html.includes('monthly-ashbridge-2026-12-overlay.svg') && html.includes('Ready to post'));
+  assert.ok(html.includes('download="NHSC Ashbridge Week of December 14 – 18 2026.png"'));
+});
 check('flyer weeks: this week on a weekday, next week on a weekend', () => {
   assert.deepStrictEqual(Array.from(P.printFlyerWeeks_('2026-12-16')), ['2026-12-14', '2026-12-21']);
   assert.deepStrictEqual(Array.from(P.printFlyerWeeks_('2026-12-13')), ['2026-12-14', '2026-12-21']);

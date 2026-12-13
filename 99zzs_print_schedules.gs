@@ -68,7 +68,9 @@ const PRINT_SCHEDULES_DEFAULTS = {
   donateUrl: 'https://givebutter.com/c/NewHorizonsSeniorCenter',
   appealUrl: 'https://givebutter.com/c/nh-annual-appeal-2026-27-o5ldiw',
   appealLabel: 'Annual Appeal',
-  sites: ['Narberth', 'Ashbridge']
+  sites: ['Narberth', 'Ashbridge'],
+  backgrounds: { monthly: '', weekly: '', letter: '' },
+  overlay: {}
 };
 
 const PRINT_SITE_INFO = {
@@ -81,6 +83,28 @@ const PRINT_SITE_INFO = {
     address: 'Ashbridge House, 1301 Montgomery Ave, Bryn Mawr, PA 19010', accent: '#3f8f3a'
   }
 };
+// The pages are a see-through LAYER (text, grid, labels and tinted squares)
+// that goes on top of a background Max designs. Each paint is "#color opacity"
+// (or "none"), so the office can retune it from Script Properties without code.
+const PRINT_OVERLAY_DEFAULTS = {
+  textOpacity: 0.92,
+  ink: '#111111', labelInk: '#1c4a44', red: '#e01b1b',
+  panel: '#ffffff 0.55',          // every day square, and the label cards
+  grid: '#1c4a44 0.7',            // grid lines
+  bar: '#1c4a44 0.82',            // weekday bar, weekly header and footer bands
+  highlights: {
+    closed: '#ff2828 0.22',       // a closed day
+    cancelled: 'none',            // a day with a "No X" line
+    everyWeek: '#f2c94c 0.32',    // the compact layout's every-week row
+    alsoThisMonth: '#f2c94c 0.4', // the weekend strip
+    dayBand: '#ffffff 0.3',       // every other day on the weekly flyer
+    offMonth: 'none'              // squares before the 1st and after the last day
+  }
+};
+// Background files, looked up next to the pages (print/backgrounds/) unless a
+// full https link. {site} becomes narberth/ashbridge, {layout} full/compact.
+const PRINT_BACKGROUND_KEYS = ['monthly', 'weekly', 'letter'];
+const PRINT_BACKGROUND_DIR = 'backgrounds/';
 const PRINT_PHONE = '(610) 664-2544';
 const PRINT_WEBSITE = 'www.newhorizonsseniorcenter.org';
 
@@ -110,7 +134,83 @@ function readPrintSchedulesSettings_() {
     if (!/^https:\/\/[^\s"<>]+$/.test(String(out[k] || ''))) out[k] = '';
   });
   out.enabled = out.enabled === true;
+  const bg = Object.assign({}, PRINT_SCHEDULES_DEFAULTS.backgrounds, out.backgrounds || {});
+  out.backgrounds = {};
+  PRINT_BACKGROUND_KEYS.forEach(k => { out.backgrounds[k] = printBackgroundOk_(bg[k]) ? String(bg[k]) : ''; });
+  out.overlay = out.overlay && typeof out.overlay === 'object' ? out.overlay : {};
   return out;
+}
+
+/** A background is a plain file name in print/backgrounds/ or an https link. */
+function printBackgroundOk_(v) {
+  const s = String(v || '');
+  return /^[A-Za-z0-9._{}-]+\.(?:png|jpe?g|svg)$/i.test(s) || /^https:\/\/[^\s"<>]+$/.test(s);
+}
+
+/** "#rrggbb 0.5" -> { color, opacity }; "none" or anything unreadable -> null. */
+function printPaint_(spec) {
+  const m = /^\s*(#[0-9a-f]{3}(?:[0-9a-f]{3})?)\s*(?:\s([01](?:\.\d+)?|\.\d+))?\s*$/i.exec(String(spec || ''));
+  if (!m) return null;
+  const opacity = m[2] === undefined ? 1 : Math.max(0, Math.min(1, Number(m[2])));
+  return { color: m[1], opacity };
+}
+
+/** fill attributes for a paint spec, or fill="none". */
+function printFill_(spec) {
+  const p = printPaint_(spec);
+  if (!p || p.opacity === 0) return 'fill="none"';
+  return p.opacity >= 1 ? `fill="${p.color}"` : `fill="${p.color}" fill-opacity="${p.opacity}"`;
+}
+function printStroke_(spec, width) {
+  const p = printPaint_(spec);
+  if (!p || p.opacity === 0) return '';
+  return `stroke="${p.color}"${p.opacity < 1 ? ` stroke-opacity="${p.opacity}"` : ''} stroke-width="${width}"`;
+}
+/** A rectangle painted with a spec; '' when the spec is "none". */
+function printRect_(x, y, w, h, spec, extra) {
+  const fill = printFill_(spec);
+  if (fill === 'fill="none"' && !(extra || '').includes('stroke=')) return '';
+  return `<rect x="${printNum_(x)}" y="${printNum_(y)}" width="${printNum_(w)}" height="${printNum_(h)}" ${fill}${extra ? ' ' + extra : ''}/>`;
+}
+
+/** The overlay's look: defaults with any saved overrides that read correctly. */
+function printLook_(settings) {
+  const saved = (settings && settings.overlay) || {};
+  const look = JSON.parse(JSON.stringify(PRINT_OVERLAY_DEFAULTS));
+  const color = v => /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(String(v || ''));
+  const paint = v => String(v).trim().toLowerCase() === 'none' || !!printPaint_(v);
+  ['ink', 'labelInk', 'red'].forEach(k => { if (color(saved[k])) look[k] = saved[k]; });
+  ['panel', 'grid', 'bar'].forEach(k => { if (saved[k] !== undefined && paint(saved[k])) look[k] = String(saved[k]); });
+  const n = Number(saved.textOpacity);
+  if (saved.textOpacity !== undefined && n > 0 && n <= 1) look.textOpacity = n;
+  Object.keys(look.highlights).forEach(k => {
+    const v = saved.highlights && saved.highlights[k];
+    if (v !== undefined && paint(v)) look.highlights[k] = String(v);
+  });
+  return look;
+}
+
+/** The href for a background setting, with {site} and {layout} filled in. */
+function printBackgroundHref_(spec, site, layout) {
+  if (!spec || !printBackgroundOk_(spec)) return '';
+  const filled = String(spec).replace(/\{site\}/g, PRINT_SITE_INFO[site] ? PRINT_SITE_INFO[site].slug : '')
+    .replace(/\{layout\}/g, layout || '');
+  return /^https:\/\//.test(filled) ? filled : PRINT_BACKGROUND_DIR + filled;
+}
+
+/**
+ * The two pages for one layer: the layer alone (transparent, to drop onto a
+ * background by hand) and the layer on its background (or on white when no
+ * background is set), which is the one to print.
+ */
+function printPagePair_(w, h, title, layer, look, bgHref) {
+  const back = bgHref
+    ? `<image x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="xMidYMid slice" href="${printEsc_(bgHref)}" xlink:href="${printEsc_(bgHref)}"/>`
+    : `<rect width="${w}" height="${h}" fill="#ffffff"/>`;
+  return {
+    overlay: printSvgDocument_(w, h, `${title} (overlay)`, layer, look),
+    page: printSvgDocument_(w, h, title, back + layer, look)
+  };
 }
 
 // ----------------------------------------------------------------------------
@@ -872,70 +972,67 @@ function printDrawLines_(lines, size, x, top, height, opts) {
 }
 
 /** The rebuilt header: month card, title with sun, and the site's address card. */
-function printMonthlyHeader_(site, y, m) {
+function printMonthlyHeader_(site, y, m, look) {
+  // Labels only: the art (sun, title, colors) is the background's. Two cards
+  // carry what changes with the month and the site; the middle is left clear.
   const info = PRINT_SITE_INFO[site];
-  const C = PRINT_COLORS;
+  const ink = look.labelInk;
   const mon = PRINT_MONTHS[m - 1].slice(0, 3).toUpperCase();
   const out = [];
-  out.push(`<rect x="30" y="16" width="214" height="136" rx="12" fill="#ffffff"/>`);
-  out.push(printText_(137, 44, 'NEW HORIZONS', { size: 13, fill: C.teal, anchor: 'middle', spacing: 2 }));
+  out.push(printRect_(30, 16, 214, 136, look.panel, 'rx="12"'));
+  out.push(printText_(137, 44, 'NEW HORIZONS', { size: 13, fill: ink, anchor: 'middle', spacing: 2 }));
   out.push(printText_(137, 74, info.upper, { size: printTextWidth_(info.upper, 26) > 190 ? 20 : 26, anchor: 'middle', fill: info.accent }));
-  out.push(printText_(137, 114, `${mon} ${y}`, { size: 36, anchor: 'middle', fill: C.teal }));
-  out.push(printText_(137, 139, 'CALENDAR', { size: 15, anchor: 'middle', fill: C.teal, spacing: 4 }));
-  // Sun and rays above the title.
-  const cx = 528, cy = 40;
-  let rays = '';
-  for (let i = 0; i < 12; i++) {
-    const a = Math.PI * (i / 6);
-    rays += `M${printNum_(cx + Math.cos(a) * 26)} ${printNum_(cy + Math.sin(a) * 26)}L${printNum_(cx + Math.cos(a) * 36)} ${printNum_(cy + Math.sin(a) * 36)}`;
-  }
-  out.push(`<path d="${rays}" stroke="${C.sun}" stroke-width="4" stroke-linecap="round"/>`);
-  out.push(`<circle cx="${cx}" cy="${cy}" r="20" fill="${C.sun}"/>`);
-  out.push(`<path d="M300 120 Q 528 92 756 120" stroke="#ffffff" stroke-width="3" fill="none" opacity="0.7"/>`);
-  out.push(printText_(528, 112, 'NEW HORIZONS', { size: 60, anchor: 'middle', fill: C.teal, spacing: 1 }));
-  out.push(printText_(528, 146, 'a daytime community center for active adults', { size: 19, anchor: 'middle', fill: C.teal, bold: false, italic: true }));
-  out.push(`<rect x="812" y="16" width="214" height="136" rx="12" fill="#ffffff"/>`);
+  out.push(printText_(137, 114, `${mon} ${y}`, { size: 36, anchor: 'middle', fill: ink }));
+  out.push(printText_(137, 139, 'CALENDAR', { size: 15, anchor: 'middle', fill: ink, spacing: 4 }));
+  out.push(printRect_(812, 16, 214, 136, look.panel, 'rx="12"'));
   out.push(printText_(919, 52, info.place, { size: printTextWidth_(info.place, 19) > 196 ? 16 : 19, anchor: 'middle', fill: info.accent }));
-  out.push(printText_(919, 78, info.line2, { size: 15, anchor: 'middle', fill: C.teal, spacing: 1 }));
-  out.push(printText_(919, 110, PRINT_PHONE, { size: 19, anchor: 'middle', fill: C.teal }));
-  out.push(printText_(919, 136, PRINT_WEBSITE, { size: 12.5, anchor: 'middle', fill: C.teal }));
+  out.push(printText_(919, 78, info.line2, { size: 15, anchor: 'middle', fill: ink, spacing: 1 }));
+  out.push(printText_(919, 110, PRINT_PHONE, { size: 19, anchor: 'middle', fill: ink }));
+  out.push(printText_(919, 136, PRINT_WEBSITE, { size: 12.5, anchor: 'middle', fill: ink }));
   return out.join('');
 }
 
-function printMonthlyFooter_(settings) {
-  const C = PRINT_COLORS;
+function printMonthlyFooter_(settings, look) {
   const L = PRINT_MONTHLY;
   const top = L.footTop, h = L.footH;
-  const out = [`<rect x="30" y="${top}" width="995" height="${h}" rx="10" fill="#ffffff"/>`];
+  const ink = look.labelInk;
+  const out = [printRect_(30, top, 995, h, look.panel, 'rx="10"')];
   const q = h - 8;
   if (settings.allLinksUrl) {
-    out.push(printQrSvg_(settings.allLinksUrl, 36, top + 4, q, C.teal));
-    out.push(printText_(36 + q + 8, top + h / 2 - 2, 'ALL', { size: 12, fill: C.teal }));
-    out.push(printText_(36 + q + 8, top + h / 2 + 13, 'LINKS', { size: 12, fill: C.teal }));
+    out.push(printQrSvg_(settings.allLinksUrl, 36, top + 4, q, ink));
+    out.push(printText_(36 + q + 8, top + h / 2 - 2, 'ALL', { size: 12, fill: ink }));
+    out.push(printText_(36 + q + 8, top + h / 2 + 13, 'LINKS', { size: 12, fill: ink }));
   }
   if (settings.donateUrl) {
-    out.push(printQrSvg_(settings.donateUrl, 1019 - q, top + 4, q, C.teal));
-    out.push(printText_(1019 - q - 8, top + h / 2 + 5, 'DONATE', { size: 12, fill: C.teal, anchor: 'end' }));
+    out.push(printQrSvg_(settings.donateUrl, 1019 - q, top + 4, q, ink));
+    out.push(printText_(1019 - q - 8, top + h / 2 + 5, 'DONATE', { size: 12, fill: ink, anchor: 'end' }));
   }
-  out.push(printText_(528, top + 22, 'New Horizons Always Welcomes Your Donations. Thank You!', { size: 16, anchor: 'middle', fill: C.teal }));
+  out.push(printText_(528, top + 22, 'New Horizons Always Welcomes Your Donations. Thank You!', { size: 16, anchor: 'middle', fill: ink }));
   out.push(printText_(528, top + 42, '(Z) ZOOM  |  (H) HYBRID  ·  PLEASE SIGN UP FOR ALL PROGRAMS AND LUNCH IN ADVANCE  ·  CALL TO GET ONE ON ONE SUPPORT',
-    { size: 10.5, anchor: 'middle', fill: C.ink }));
+    { size: 10.5, anchor: 'middle', fill: look.ink }));
   return out.join('');
 }
 
 /** One day cell. */
-function printMonthlyCell_(x, y, w, h, cell, items, closed, notes, emptyText) {
-  const C = PRINT_COLORS;
+function printMonthlyCell_(x, y, w, h, cell, items, closed, notes, emptyText, look) {
   const L = PRINT_MONTHLY;
+  const H = look.highlights;
   const out = [];
-  const fill = !cell.inMonth ? C.cellOff : closed ? C.closed : C.cell;
-  out.push(`<rect x="${printNum_(x)}" y="${printNum_(y)}" width="${printNum_(w)}" height="${printNum_(h)}" fill="${fill}" stroke="${C.teal}" stroke-width="1"/>`);
-  if (!cell.inMonth) return out.join('');
-  out.push(printText_(x + w - 5, y + 17, String(Number(cell.day.slice(8))), { size: 15.4, anchor: 'end' }));
+  // Squares: the panel tint, then a highlight for what kind of day it is.
+  const outline = printRect_(x, y, w, h, 'none', printStroke_(look.grid, 1));
+  if (!cell.inMonth) {
+    out.push(printRect_(x, y, w, h, H.offMonth), outline);
+    return out.join('');
+  }
+  out.push(printRect_(x, y, w, h, look.panel));
+  if (closed) out.push(printRect_(x, y, w, h, H.closed));
+  else if (items.some(it => it.red)) out.push(printRect_(x, y, w, h, H.cancelled));
+  out.push(outline);
+  out.push(printText_(x + w - 5, y + 17, String(Number(cell.day.slice(8))), { size: 15.4, anchor: 'end', fill: look.ink }));
   const left = x + 5, width = w - 12, top = y + 4, height = h - 8;
   if (closed) {
     const lines = printWrap_(closed.text, 14, width - 10).map(text => ({ text, red: true }));
-    out.push(printDrawLines_(lines, 14, x + w / 2, y + 20, h - 26, { anchor: 'middle' }));
+    out.push(printDrawLines_(lines, 14, x + w / 2, y + 20, h - 26, { anchor: 'middle', red: look.red }));
     return out.join('');
   }
   const black = items.filter(it => !it.red).map(printMonthlyLabel_);
@@ -944,7 +1041,7 @@ function printMonthlyCell_(x, y, w, h, cell, items, closed, notes, emptyText) {
     if (emptyText) {
       const lines = printWrap_(emptyText, 11, width - 16);
       out.push(lines.map((text, i) => printText_(x + w / 2, y + h / 2 + (i - (lines.length - 1) / 2) * 14 + 4, text,
-        { size: 11, anchor: 'middle', fill: PRINT_COLORS.muted, bold: false, italic: true })).join(''));
+        { size: 11, anchor: 'middle', fill: look.labelInk, bold: false, italic: true })).join(''));
     }
     return out.join('');
   }
@@ -957,17 +1054,18 @@ function printMonthlyCell_(x, y, w, h, cell, items, closed, notes, emptyText) {
   // A cell never draws past its own borders.
   const clip = `cell-${cell.day}-${Math.round(x)}`;
   out.push(`<clipPath id="${clip}"><rect x="${printNum_(x)}" y="${printNum_(y)}" width="${printNum_(w)}" height="${printNum_(h)}"/></clipPath>`);
-  out.push(`<g clip-path="url(#${clip})">${printDrawLines_(fit.lines, fit.size, left, top, height)}</g>`);
+  out.push(`<g clip-path="url(#${clip})">${printDrawLines_(fit.lines, fit.size, left, top, height, { ink: look.ink, red: look.red })}</g>`);
   return out.join('');
 }
 
 /**
- * The SVG for one site's month. `layout` 'full' or 'compact'.
- * Returns { svg, notes }.
+ * One site's month as a see-through layer. `layout` 'full' or 'compact'.
+ * Returns { svg (the page to print), overlay (the layer alone), notes }.
  */
 function printMonthlySvg_(plan, y, m, site, settings, layout) {
-  const C = PRINT_COLORS;
   const L = PRINT_MONTHLY;
+  const look = printLook_(settings);
+  const H = look.highlights;
   const notes = [];
   const weeks = printMonthWeeks_(y, m);
   const monthDays = [];
@@ -984,11 +1082,10 @@ function printMonthlySvg_(plan, y, m, site, settings, layout) {
   }
 
   const out = [];
-  out.push(`<rect width="${L.W}" height="${L.H}" fill="${C.monthBg}"/>`);
-  out.push(printMonthlyHeader_(site, y, m));
+  out.push(printMonthlyHeader_(site, y, m, look));
   ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY'].forEach((name, i) => {
     const x = L.x0 + i * L.colW;
-    out.push(`<rect x="${x}" y="${L.barTop}" width="${L.colW}" height="${L.barH}" fill="${C.teal}" stroke="${C.monthBg}" stroke-width="1"/>`);
+    out.push(printRect_(x + 0.5, L.barTop, L.colW - 1, L.barH, look.bar));
     out.push(printText_(x + L.colW / 2, L.barTop + 22, name, { size: 15, anchor: 'middle', fill: '#ffffff', spacing: 2 }));
   });
 
@@ -1002,8 +1099,9 @@ function printMonthlySvg_(plan, y, m, site, settings, layout) {
       return `${wd} ${Number(it.day.slice(5, 7))}/${Number(it.day.slice(8))}${time ? ' ' + time : ''} ${it.title}${it.hybrid ? ' (H)' : it.zoom ? ' (Z)' : ''}`;
     }).join('   ·   ');
     const size = Math.max(8.7, Math.min(13, 12.5 * 985 / Math.max(1, printTextWidth_(text, 12.5))));
-    out.push(`<rect x="30" y="${gridBottom + 3}" width="995" height="20" rx="4" fill="${C.cream}"/>`);
-    out.push(printText_(528, gridBottom + 17.5, text, { size, anchor: 'middle', fill: C.teal }));
+    out.push(printRect_(30, gridBottom + 3, 995, 20, look.panel, 'rx="4"'));
+    out.push(printRect_(30, gridBottom + 3, 995, 20, H.alsoThisMonth, 'rx="4"'));
+    out.push(printText_(528, gridBottom + 17.5, text, { size, anchor: 'middle', fill: look.labelInk }));
   }
 
   if (everyWeek) {
@@ -1015,11 +1113,12 @@ function printMonthlySvg_(plan, y, m, site, settings, layout) {
     const h = Math.ceil(18 + linesAt(size) * size * L.lineH + 8);
     fits.forEach((labels, i) => {
       const x = L.x0 + i * L.colW;
-      out.push(`<rect x="${x}" y="${gridTop}" width="${L.colW}" height="${h}" fill="${C.cream}" stroke="${C.teal}" stroke-width="1"/>`);
-      out.push(printText_(x + 5, gridTop + 13, 'EVERY WEEK · open days', { size: 9, fill: C.teal, spacing: 1 }));
+      out.push(printRect_(x, gridTop, L.colW, h, look.panel));
+      out.push(printRect_(x, gridTop, L.colW, h, H.everyWeek, printStroke_(look.grid, 1)));
+      out.push(printText_(x + 5, gridTop + 13, 'EVERY WEEK · open days', { size: 9, fill: look.labelInk, spacing: 1 }));
       const lines = [];
       labels.forEach(l => printWrap_(l, size, width).forEach(text => lines.push({ text, red: false })));
-      out.push(printDrawLines_(lines, size, x + 5, gridTop + 18, h - 22));
+      out.push(printDrawLines_(lines, size, x + 5, gridTop + 18, h - 22, { ink: look.ink }));
     });
     gridTop += h + 4;
   }
@@ -1029,18 +1128,21 @@ function printMonthlySvg_(plan, y, m, site, settings, layout) {
     row.forEach((cell, i) => {
       out.push(printMonthlyCell_(L.x0 + i * L.colW, gridTop + r * rowH, L.colW, rowH, cell,
         days[cell.day] || [], cell.inMonth ? plan.closed[cell.day] : null, notes,
-        layout === 'compact' ? 'Every-week programs only' : ''));
+        layout === 'compact' ? 'Every-week programs only' : '', look));
     });
   });
-  out.push(printMonthlyFooter_(settings));
+  out.push(printMonthlyFooter_(settings, look));
   const title = `New Horizons ${site} — ${PRINT_MONTHS[m - 1]} ${y}${layout === 'compact' ? ' (compact)' : ''}`;
-  return { svg: printSvgDocument_(L.W, L.H, title, out.join('')), notes };
+  const bg = printBackgroundHref_(settings.backgrounds && settings.backgrounds.monthly, site, layout);
+  const pair = printPagePair_(L.W, L.H, title, out.join(''), look, bg);
+  return { svg: pair.page, overlay: pair.overlay, notes };
 }
 
-function printSvgDocument_(w, h, title, body) {
+function printSvgDocument_(w, h, title, body, look) {
+  const style = look && look.textOpacity < 1 ? `<style>text{fill-opacity:${look.textOpacity}}</style>` : '';
   return `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="${printEsc_(PRINT_FONT_FAMILY)}">` +
-    `<title>${printEsc_(title)}</title>${body}</svg>\n`;
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="${printEsc_(PRINT_FONT_FAMILY)}">` +
+    `<title>${printEsc_(title)}</title>${style}${body}</svg>\n`;
 }
 
 // ----------------------------------------------------------------------------
@@ -1112,9 +1214,10 @@ function printDot_(kind, cx, cy, r, color) {
 }
 
 /** The flyer's body (without the <svg> wrapper), and notes. */
-function printWeeklyBody_(plan, monday, site, settings) {
+function printWeeklyBody_(plan, monday, site, settings, look) {
   const L = PRINT_WEEKLY;
-  const C = PRINT_COLORS;
+  const H = look.highlights;
+  const white = '#ffffff', soft = '#e6f0ed';
   const notes = [];
   const days = printWeekRows_(plan, monday);
   const fit = printWeeklyLayout_(days);
@@ -1122,24 +1225,23 @@ function printWeeklyBody_(plan, monday, site, settings) {
   const anyHybrid = days.some(d => d.rows.some(r => r.dot === 'hybrid'));
 
   const out = [];
-  out.push(`<rect width="${L.W}" height="${L.H}" fill="${C.weekBg}"/>`);
-  out.push(`<rect width="${L.W}" height="${L.headH}" fill="${C.teal}"/>`);
-  out.push(printText_(54, 74, 'NEW HORIZONS AT', { size: 26, fill: '#ffffff', spacing: 3 }));
+  out.push(printRect_(0, 0, L.W, L.headH, look.bar));
+  out.push(printText_(54, 74, 'NEW HORIZONS AT', { size: 26, fill: white, spacing: 3 }));
   const siteName = site === 'Ashbridge' ? 'Ashbridge House' : site;
   // The name stops short of the tagline on the right (x ≈ 545).
   const nameSize = Math.min(70, Math.floor(70 * 480 / printTextWidth_(siteName, 70)));
-  out.push(printText_(50, 150, siteName, { size: nameSize, fill: PRINT_WEEKLY_ACCENT[site] || '#ffffff' }));
+  out.push(printText_(50, 150, siteName, { size: nameSize, fill: PRINT_WEEKLY_ACCENT[site] || white }));
   const range = printWeekRangeText_(monday);
   const rangeSize = Math.min(34, 34 * 560 / printTextWidth_(range, 34));
-  out.push(printText_(1040, 78, range, { size: rangeSize, fill: '#ffffff', anchor: 'end' }));
-  out.push(printText_(1040, 110, 'A DAYTIME COMMUNITY CENTER FOR ACTIVE ADULTS 55+', { size: 15, fill: '#cfe3dd', anchor: 'end', spacing: 1 }));
+  out.push(printText_(1040, 78, range, { size: rangeSize, fill: white, anchor: 'end' }));
+  out.push(printText_(1040, 110, 'A DAYTIME COMMUNITY CENTER FOR ACTIVE ADULTS 55+', { size: 15, fill: soft, anchor: 'end', spacing: 1 }));
   // Legend.
   const legend = [['person', 'In person'], ['zoom', 'On Zoom']].concat(anyHybrid ? [['hybrid', 'Hybrid']] : []);
   let lx = 1040;
   legend.slice().reverse().forEach(([kind, label]) => {
     const w = printTextWidth_(label, 19);
-    out.push(printText_(lx, 160, label, { size: 19, fill: '#ffffff', anchor: 'end' }));
-    out.push(printDot_(kind, lx - w - 16, 153, 8, '#ffffff'));
+    out.push(printText_(lx, 160, label, { size: 19, fill: white, anchor: 'end' }));
+    out.push(printDot_(kind, lx - w - 16, 153, 8, white));
     lx -= w + 52;
   });
 
@@ -1147,19 +1249,22 @@ function printWeeklyBody_(plan, monday, site, settings) {
   let y = L.Y0;
   days.forEach((d, i) => {
     const h = d.h + spare / 5;
-    if (i % 2 === 1) out.push(`<rect x="0" y="${printNum_(y - L.gap / 2)}" width="${L.W}" height="${printNum_(h + L.gap)}" fill="${C.weekBand}"/>`);
+    // Each day sits on the panel tint; every other day and closed days get a highlight.
+    out.push(printRect_(24, y - L.gap / 2 + 1, L.W - 48, h + L.gap - 2, look.panel, 'rx="10"'));
+    const tint = d.closed ? H.closed : i % 2 === 1 ? H.dayBand : 'none';
+    out.push(printRect_(24, y - L.gap / 2 + 1, L.W - 48, h + L.gap - 2, tint, 'rx="10"'));
     const wd = PRINT_WEEKDAYS[printWeekday_(d.day)].slice(0, 3).toUpperCase();
     const dateNum = String(Number(d.day.slice(8)));
     const labelTop = y + Math.max(0, (h - L.labelH) / 2);
-    out.push(printText_(L.labelX + 44, labelTop + 28, wd, { size: 24, fill: C.weekInk, anchor: 'middle', spacing: 2 }));
-    out.push(printText_(L.labelX + 44, labelTop + 70, dateNum, { size: 44, fill: C.weekInk, anchor: 'middle' }));
+    out.push(printText_(L.labelX + 44, labelTop + 28, wd, { size: 24, fill: look.labelInk, anchor: 'middle', spacing: 2 }));
+    out.push(printText_(L.labelX + 44, labelTop + 70, dateNum, { size: 44, fill: look.labelInk, anchor: 'middle' }));
     const block = d.n * fit.pitch;
     let ly = y + (h - block) / 2;
     if (!d.rows.length) {
-      out.push(printText_(L.timeX, ly + fit.pitch * 0.75, 'No programs scheduled', { size: fit.size, fill: '#7a8b88', bold: false, italic: true }));
+      out.push(printText_(L.timeX, ly + fit.pitch * 0.75, 'No programs scheduled', { size: fit.size, fill: look.labelInk, bold: false, italic: true }));
     }
     d.rows.forEach(r => {
-      const color = r.red ? C.weekRed : C.weekInk;
+      const color = r.red ? look.red : look.ink;
       const base = ly + fit.pitch * 0.75;
       if (d.closed) {
         out.push(printText_(L.timeX, base, r.title, { size: fit.size, fill: color }));
@@ -1178,13 +1283,13 @@ function printWeeklyBody_(plan, monday, site, settings) {
 
   // Footer.
   const F = L.footTop;
-  out.push(`<rect x="0" y="${F}" width="${L.W}" height="${L.H - F}" fill="${C.footer}"/>`);
+  out.push(printRect_(0, F, L.W, L.H - F, look.bar));
   const info = PRINT_SITE_INFO[site];
-  out.push(printText_(54, F + 50, info.address, { size: printTextWidth_(info.address, 24) > 640 ? 20 : 24, fill: '#ffffff' }));
-  out.push(printText_(54, F + 86, `newhorizonsseniorcenter.org  ·  ${PRINT_PHONE}`, { size: 22, fill: '#cfe3dd', bold: false }));
-  out.push(`<rect x="54" y="${F + 104}" width="${printNum_(printTextWidth_('Zoom link provided upon registration', 18) + 28)}" height="32" rx="16" fill="none" stroke="#cfe3dd" stroke-width="1.5"/>`);
-  out.push(printText_(68, F + 126, 'Zoom link provided upon registration', { size: 18, fill: '#ffffff', bold: false }));
-  out.push(printText_(54, F + 166, 'Please sign up for all programs in advance.', { size: 17, fill: '#cfe3dd', bold: false, italic: true }));
+  out.push(printText_(54, F + 50, info.address, { size: printTextWidth_(info.address, 24) > 640 ? 20 : 24, fill: white }));
+  out.push(printText_(54, F + 86, `newhorizonsseniorcenter.org  ·  ${PRINT_PHONE}`, { size: 22, fill: soft, bold: false }));
+  out.push(`<rect x="54" y="${F + 104}" width="${printNum_(printTextWidth_('Zoom link provided upon registration', 18) + 28)}" height="32" rx="16" fill="none" stroke="${soft}" stroke-width="1.5"/>`);
+  out.push(printText_(68, F + 126, 'Zoom link provided upon registration', { size: 18, fill: white, bold: false }));
+  out.push(printText_(54, F + 166, 'Please sign up for all programs in advance.', { size: 17, fill: soft, bold: false, italic: true }));
   const qr = 128;
   const codes = [];
   if (settings.allLinksUrl) codes.push([settings.allLinksUrl, 'All links']);
@@ -1192,27 +1297,25 @@ function printWeeklyBody_(plan, monday, site, settings) {
   else if (settings.donateUrl) codes.push([settings.donateUrl, 'Donate']);
   codes.forEach((c, i) => {
     const x = 1040 - qr - (codes.length - 1 - i) * (qr + 26);
-    out.push(printQrSvg_(c[0], x, F + 16, qr, C.footer));
-    out.push(printText_(x + qr / 2, F + qr + 40, c[1], { size: 16, fill: '#ffffff', anchor: 'middle' }));
+    out.push(printQrSvg_(c[0], x, F + 16, qr, look.labelInk));
+    out.push(printText_(x + qr / 2, F + qr + 40, c[1], { size: 16, fill: white, anchor: 'middle' }));
   });
   return { body: out.join(''), notes };
 }
 
+/** The weekly flyer and its letter-paper version, each as a page and an overlay. */
 function printWeeklySvg_(plan, monday, site, settings) {
   const L = PRINT_WEEKLY;
-  const built = printWeeklyBody_(plan, monday, site, settings);
+  const look = printLook_(settings);
+  const built = printWeeklyBody_(plan, monday, site, settings, look);
   const title = `New Horizons ${site} — ${printWeekRangeText_(monday)}`;
   const scale = 816 / L.W;
   const offset = (1056 - L.H * scale) / 2;
-  const letter = `<rect width="816" height="1056" fill="${PRINT_COLORS.weekBg}"/>` +
-    `<rect width="816" height="${printNum_(offset + 1)}" fill="${PRINT_COLORS.teal}"/>` +
-    `<rect y="${printNum_(1056 - offset - 1)}" width="816" height="${printNum_(offset + 1)}" fill="${PRINT_COLORS.footer}"/>` +
-    `<g transform="translate(0 ${printNum_(offset)}) scale(${scale.toFixed(6)})">${built.body}</g>`;
-  return {
-    svg: printSvgDocument_(L.W, L.H, title, built.body),
-    letter: printSvgDocument_(816, 1056, title + ' (letter)', letter),
-    notes: built.notes
-  };
+  const letterLayer = `<g transform="translate(0 ${printNum_(offset)}) scale(${scale.toFixed(6)})">${built.body}</g>`;
+  const bgs = settings.backgrounds || {};
+  const flyer = printPagePair_(L.W, L.H, title, built.body, look, printBackgroundHref_(bgs.weekly, site, 'weekly'));
+  const letter = printPagePair_(816, 1056, title + ' (letter)', letterLayer, look, printBackgroundHref_(bgs.letter, site, 'letter'));
+  return { svg: flyer.page, overlay: flyer.overlay, letter: letter.page, letterOverlay: letter.overlay, notes: built.notes };
 }
 
 // ----------------------------------------------------------------------------
@@ -1245,7 +1348,8 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
   const files = [];
   const manifest = {
     builtAt: new Date().toISOString(), today: todayKey, months: [], weeks: [],
-    closures: [], held: [], checks: [], dropped: [], tight: []
+    closures: [], held: [], checks: [], dropped: [], tight: [],
+    backgrounds: Object.assign({}, settings.backgrounds || {})
   };
   const seen = {};
   const once = (list, entry) => {
@@ -1270,8 +1374,11 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
       ['full', 'compact'].forEach(layout => {
         const name = `monthly-${PRINT_SITE_INFO[site].slug}-${monthKey}${layout === 'compact' ? '-compact' : ''}.svg`;
         const built = printMonthlySvg_(plan, y, m, site, settings, layout);
+        const overlayName = name.replace(/\.svg$/, '-overlay.svg');
         files.push({ name, content: built.svg, kind: 'monthly' });
+        files.push({ name: overlayName, content: built.overlay, kind: 'overlay' });
         entry.sites[site][layout] = name;
+        entry.sites[site][layout + 'Overlay'] = overlayName;
         built.notes.forEach(n => once(manifest.tight, { day: n.day, site, layout, why: n.why }));
       });
     });
@@ -1289,7 +1396,12 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
       const built = printWeeklySvg_(plan, monday, site, settings);
       files.push({ name: `${base}.svg`, content: built.svg, kind: 'weekly' });
       files.push({ name: `${base}-letter.svg`, content: built.letter, kind: 'weekly' });
-      entry.sites[site] = { square: `${base}.svg`, letter: `${base}-letter.svg` };
+      files.push({ name: `${base}-overlay.svg`, content: built.overlay, kind: 'overlay' });
+      files.push({ name: `${base}-letter-overlay.svg`, content: built.letterOverlay, kind: 'overlay' });
+      entry.sites[site] = {
+        square: `${base}.svg`, letter: `${base}-letter.svg`,
+        squareOverlay: `${base}-overlay.svg`, letterOverlay: `${base}-letter-overlay.svg`
+      };
       built.notes.forEach(n => once(manifest.tight, { day: n.day, site, layout: 'weekly', why: n.why }));
     });
   });
@@ -1301,27 +1413,49 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
 
 /** The page staff print from. Static; it reads print.json only for the time and notes. */
 function printGalleryHtml_(manifest) {
-  const card = (label, svg, w, h) => {
+  const card = (label, svg, w, h, overlay) => {
     const base = svg.replace(/\.svg$/, '');
+    const layer = overlay ? `<a href="${printEsc_(overlay)}" download title="Text, grid and labels only, see-through">Overlay</a>` : '';
     return `<figure><a href="${printEsc_(svg)}" target="_blank" rel="noopener"><img src="${printEsc_(svg)}" alt="${printEsc_(label)}" width="${w}" height="${h}" loading="lazy"></a>` +
-      `<figcaption>${printEsc_(label)}<span class="dl"><a href="${printEsc_(svg)}" download>SVG</a>` +
+      `<figcaption>${printEsc_(label)}<span class="dl"><a href="${printEsc_(svg)}" download>SVG</a>${layer}` +
       `<a class="opt" data-src="${printEsc_(base)}.pdf" href="${printEsc_(base)}.pdf" download hidden>PDF</a>` +
       `<a class="opt" data-src="${printEsc_(base)}.png" href="${printEsc_(base)}.png" download hidden>PNG</a></span></figcaption></figure>`;
   };
+  // "Ready to post": one big button per picture, saved under a plain name
+  // (site, week or month) so it is easy to find in the phone's photos.
+  const post = [];
+  const postButton = (label, svg, fileLabel) => {
+    const png = svg.replace(/\.svg$/, '.png');
+    return `<a class="post opt" data-src="${printEsc_(png)}" href="${printEsc_(png)}" download="${printEsc_(fileLabel)}.png" hidden>` +
+      `<img src="${printEsc_(svg)}" alt="" loading="lazy"><span>${printEsc_(label)}</span></a>`;
+  };
+  manifest.weeks.forEach(entry => Object.keys(entry.sites).forEach(site => {
+    post.push(postButton(`${site} · ${entry.label}`, entry.sites[site].square,
+      `NHSC ${site} ${entry.label.replace(/,/g, '')}`));
+  }));
+  manifest.months.forEach(entry => Object.keys(entry.sites).forEach(site => {
+    post.push(postButton(`${site} · ${entry.label} calendar`, entry.sites[site].full, `NHSC ${site} ${entry.label} calendar`));
+  }));
   const sections = [];
+  if (post.length) {
+    sections.push('<h2>Ready to post</h2><p class="meta" id="postnote">Tap a picture to save it. The pictures appear here a few minutes after the calendars change.</p>' +
+      `<div class="posts">${post.join('')}</div>`);
+  }
   manifest.months.forEach(entry => {
     const cards = [];
     Object.keys(entry.sites).forEach(site => {
-      cards.push(card(`${site} — ${entry.label}`, entry.sites[site].full, 330, 255));
-      cards.push(card(`${site} — ${entry.label} (compact)`, entry.sites[site].compact, 330, 255));
+      const s = entry.sites[site];
+      cards.push(card(`${site} — ${entry.label}`, s.full, 330, 255, s.fullOverlay));
+      cards.push(card(`${site} — ${entry.label} (compact)`, s.compact, 330, 255, s.compactOverlay));
     });
     sections.push(`<h2>${printEsc_(entry.label)} monthly calendar</h2><div class="grid">${cards.join('')}</div>`);
   });
   manifest.weeks.forEach(entry => {
     const cards = [];
     Object.keys(entry.sites).forEach(site => {
-      cards.push(card(`${site} — ${entry.label} (social, 1080×1350)`, entry.sites[site].square, 264, 330));
-      cards.push(card(`${site} — ${entry.label} (letter)`, entry.sites[site].letter, 255, 330));
+      const s = entry.sites[site];
+      cards.push(card(`${site} — ${entry.label} (social, 1080×1350)`, s.square, 264, 330, s.squareOverlay));
+      cards.push(card(`${site} — ${entry.label} (letter)`, s.letter, 255, 330, s.letterOverlay));
     });
     sections.push(`<h2>${printEsc_(entry.label)}</h2><div class="grid">${cards.join('')}</div>`);
   });
@@ -1338,11 +1472,16 @@ figure{margin:0;background:#fff;border-radius:10px;padding:10px;box-shadow:0 1px
 figure img{display:block;max-width:100%;height:auto;border:1px solid #e2ddd2}
 figcaption{font-size:13px;margin-top:8px;max-width:330px}
 .dl{display:block;margin-top:4px}.dl a{margin-right:12px;color:#1c4a44;font-weight:bold}
+.posts{display:flex;flex-wrap:wrap;gap:14px}
+a.post{display:block;width:160px;background:#1c4a44;color:#fff;text-decoration:none;border-radius:12px;padding:8px;font-size:14px;font-weight:bold}
+a.post img{display:block;width:100%;height:auto;border-radius:6px;background:#fff;margin-bottom:6px}
+a.post span::before{content:"⬇ "}
 #notes{font-size:14px;background:#fff;border-radius:10px;padding:10px 14px;margin-top:14px}
 #notes:empty{display:none}#notes li{margin:2px 0}
 </style></head><body>
 <h1>New Horizons printed schedules</h1>
 <p class="meta">Built from the Narberth, Ashbridge and Zoom calendars. <span id="built"></span></p>
+<p class="meta">Each page is printed on its background from backgrounds/ (or on white). Overlay is the text, grid and labels alone, see-through, to place on any design.</p>
 <div id="notes"></div>
 ${sections.join('\n')}
 <script>
@@ -1468,7 +1607,18 @@ function savePrintSchedulesSettings_(input) {
     else bad.push(k);
   });
   if (input.appealLabel) next.appealLabel = String(input.appealLabel).trim().slice(0, 30);
-  if (bad.length) return { ok: false, message: 'Those links must start with https:// — nothing was saved.' };
+  if (input.backgrounds && typeof input.backgrounds === 'object') {
+    next.backgrounds = Object.assign({}, current.backgrounds);
+    PRINT_BACKGROUND_KEYS.forEach(k => {
+      if (input.backgrounds[k] === undefined) return;
+      const v = String(input.backgrounds[k]).trim();
+      if (v === '-') next.backgrounds[k] = '';
+      else if (printBackgroundOk_(v)) next.backgrounds[k] = v;
+      else if (v) bad.push(k);
+    });
+  }
+  if (input.overlay && typeof input.overlay === 'object') next.overlay = input.overlay;
+  if (bad.length) return { ok: false, message: 'Links must start with https://, and a background must be a file name ending .png, .jpg or .svg (or an https link). Nothing was saved.' };
   PropertiesService.getScriptProperties().setProperty(PRINT_SCHEDULES_SETTINGS_PROP_KEY, JSON.stringify(next));
   PropertiesService.getScriptProperties().deleteProperty(PRINT_SCHEDULES_BUILT_PROP_KEY);
   return { ok: true, message: `Saved.\n\n${describePrintSchedulesStatus_()}` };
@@ -1479,7 +1629,7 @@ function setUpPrintSchedules() {
   const ui = SpreadsheetApp.getUi();
   const title = 'Printed schedules';
   const ask = (step, text) => {
-    const answer = ui.prompt(`${title} (${step} of 2)`, text, ui.ButtonSet.OK_CANCEL);
+    const answer = ui.prompt(`${title} (${step} of 3)`, text, ui.ButtonSet.OK_CANCEL);
     return answer.getSelectedButton() === ui.Button.OK ? String(answer.getResponseText() || '').trim() : null;
   };
   const onOff = ask(1, `${describePrintSchedulesStatus_()}\n\nType ON to build and publish the monthly calendars and weekly flyers ` +
@@ -1488,7 +1638,17 @@ function setUpPrintSchedules() {
   const links = ask(2, 'Optional: new QR links, one per line, as\n  links https://…\n  donate https://…\n  flyer https://… Label\n' +
     'Use - in place of a link to remove that code. Leave blank to keep them.');
   if (links === null) return;
+  const backs = ask(3, 'Optional: background art, one per line, as\n  monthly ashbridge-month.png\n  weekly flyer-{site}.png\n  letter letter.png\n' +
+    'Put the files in the Pages repo under print/backgrounds/ (or give an https link). {site} becomes narberth or ashbridge; ' +
+    '{layout} becomes full or compact. Sizes: monthly 1056×816, weekly 1080×1350, letter 816×1056. Use - to remove one. Leave blank to keep them.');
+  if (backs === null) return;
   const input = {};
+  backs.split(/\n+/).forEach(line => {
+    const m = /^\s*(monthly|weekly|letter)\s+(\S+)\s*$/i.exec(line);
+    if (!m) return;
+    input.backgrounds = input.backgrounds || {};
+    input.backgrounds[m[1].toLowerCase()] = m[2];
+  });
   if (/^on$/i.test(onOff)) input.enabled = true;
   if (/^off$/i.test(onOff)) input.enabled = false;
   links.split(/\n+/).forEach(line => {

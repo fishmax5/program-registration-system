@@ -18,6 +18,44 @@ PDF files next to the SVGs and to ask GitHub Pages to rebuild. Until it has
 run, the gallery shows the SVG versions only (it checks for each PNG and PDF
 before linking to it).
 
+## Backgrounds and overlays
+
+Every page is built twice:
+
+- `NAME.svg` (and its PNG/PDF): the schedule on its background, ready to print
+  or post. With no background set it is on white.
+- `NAME-overlay.svg` (and its PNG): the text, grid, labels and tinted squares
+  alone on a transparent page, to drop onto any design by hand.
+
+Put background art in the Pages repository under `print/backgrounds/`, at
+these sizes (pixels, or the same shape larger):
+
+| Layout | Size | Setting |
+|---|---|---|
+| Monthly calendar, letter landscape | 1056 × 816 | `monthly` |
+| Weekly flyer, Instagram portrait | 1080 × 1350 | `weekly` |
+| Weekly flyer, letter portrait | 816 × 1056 | `letter` |
+
+Name the files in the menu's third step (for example `monthly month-{site}.png`;
+`{site}` becomes `narberth` or `ashbridge`, `{layout}` becomes `full` or
+`compact`). The monthly header's middle (about x 250 to 800, y 15 to 155) is
+left clear for the art; the label cards sit at the left and right.
+
+Colors and see-through amounts can be changed without code by adding an
+`overlay` object to the `PRINT_SCHEDULES_SETTINGS_V1` script property, for
+example `"overlay": {"textOpacity": 1, "panel": "#ffffff 0.7",
+"highlights": {"closed": "#ff2828 0.3", "everyWeek": "none"}}`. The keys are
+in `PRINT_OVERLAY_DEFAULTS`.
+
+## Ready to post
+
+The gallery (`print/index.html`) opens with a row of big buttons, one per
+picture: this week's and next week's flyers and the monthly calendars. Tapping
+one saves the PNG under a plain name such as
+`NHSC Ashbridge Week of December 14 – 18 2026.png`. The weekly flyer PNG is
+exactly 1080 × 1350, Instagram's portrait size. The buttons show once the
+Action has made the PNGs.
+
 ## Turning the schedules on
 
 In the sheet: Sign-In & Door → Printed Schedules on GitHub Pages… The public
