@@ -205,8 +205,9 @@ const WEEKLY_EMAIL_MAIL_PASS = 'weeklyRegistrantEmail';
  *     weeks: { mondayKey: { email: [sessionKey…] } } }
  * where a sessionKey is "eventId|dateKey". firstWeek is the Monday of the
  * first week this pass ever wrote about — see firstWeeklyEmailWeek_();
- * leadersFirstWeek the same for a leader's own sessions (addLeaderWeeklyItems_),
- * added in December 2026 without a new key because the stored shape only grew.
+ * leadersFirstWeek the first week a leader's own sessions (addLeaderWeeklyItems_)
+ * go to every leader — the week after the first run; added in December 2026
+ * without a new key because the stored shape only grew.
  */
 const WEEKLY_EMAIL_LEDGER_PROP_KEY = 'WEEKLY_REGISTRANT_EMAIL_V1';
 const WEEKLY_EMAIL_LEDGER_CHUNK_CHARS = 8000;
@@ -408,7 +409,7 @@ function collectWeeklyEmailItems(sessionRows, registrantRows, weekKeys, todayKey
     list.push({
       key, dateKey, date, title, time, waitlisted,
       location: (session && session.location) || String(row[regMap['Location']] || '').trim(),
-      leading: false
+      leading: false, registered: true
     });
   });
 
@@ -708,11 +709,14 @@ function sendWeeklyRegistrantEmails(sessionRows, registrantRows, options) {
     getOrCreateSheet(ss, SHEET_NAMES.PROGRAM_DASHBOARD), HEADERS.All_Program_Sessions, 'Event_ID');
   const rows = registrantRows || getSectionedRows(
     getOrCreateSheet(ss, SHEET_NAMES.REGISTRANT_DASH), HEADERS.All_Registrants, 'Event_ID');
-  // Leaders join from the first week this code could have written about —
-  // decided once, by the same Monday-to-Wednesday rule as firstWeek, so the
-  // day this ships a leader is not sent a week that is nearly over.
+  // Leaders join fully from the week AFTER this code first runs — decided
+  // once and kept in the ledger. Max's call (Dec 14): no "rest of this week"
+  // email to every leader on the day it ships. Before that week, a leader's own
+  // sessions only reach somebody who has ALREADY had that week's email (Rosie,
+  // told about Tuesday alone), as a short "added to your week" note — see the
+  // catch-up filter in the loop below.
   if (!ledger.leadersFirstWeek) {
-    ledger.leadersFirstWeek = firstWeeklyEmailWeek_(todayKey);
+    ledger.leadersFirstWeek = shiftDateKey_(thisMonday, 7);
     __weeklyEmailLedgerDirty = true;
   }
   let leaderIndex = opts.leaderIndex || null;
@@ -721,7 +725,7 @@ function sendWeeklyRegistrantEmails(sessionRows, registrantRows, options) {
   }
   const byEmail = collectWeeklyEmailItems(sessions, rows, weekKeys, todayKey, {
     index: leaderIndex,
-    weekKeys: weekKeys.filter(weekKey => weekKey >= ledger.leadersFirstWeek)
+    weekKeys: weekKeys
   });
 
   const weeklyCounts = {};
@@ -739,10 +743,17 @@ function sendWeeklyRegistrantEmails(sessionRows, registrantRows, options) {
     for (const email of emails) {
       if (result.stoppedForToday) break;
       const person = byEmail[email];
-      const items = person.weeks[weekKey];
+      const toldAlready = Object.prototype.hasOwnProperty.call(toldThisWeek, email);
+      let items = person.weeks[weekKey];
+      // A week before leadersFirstWeek: a leader's own sessions are only a
+      // catch-up for somebody already written to that week, never a reason
+      // to start a "rest of this week" email.
+      if (items && weekKey < ledger.leadersFirstWeek && !toldAlready) {
+        items = items.filter(item => !item.leading || item.registered);
+        if (items.length === 0) continue;
+      }
       if (!items) continue;
-      const plan = planWeeklyEmail(person, weekKey, items,
-        Object.prototype.hasOwnProperty.call(toldThisWeek, email) ? toldThisWeek[email] : null, todayKey);
+      const plan = planWeeklyEmail(person, weekKey, items, toldAlready ? toldThisWeek[email] : null, todayKey);
       if (!plan) continue;
       if (result.sent >= MAX_REMINDER_EMAILS_PER_RUN) { result.held++; continue; }
 

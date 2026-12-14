@@ -52,6 +52,7 @@ this.mondayOfDateKey_ = mondayOfDateKey_;
 this.shiftDateKey_ = shiftDateKey_;
 this.collectWeeklyEmailItems = collectWeeklyEmailItems;
 this.leaderProgramKey = leaderProgramKey;
+this.getWeeklyEmailLedger = getWeeklyEmailLedger;
 this.resetWeeklyLedgerForTest = function () { __weeklyEmailLedgerCache = null; __weeklyEmailLedgerDirty = false; };
 log = function () {};
 spoolOfficeNote = function (section, line) { SPOOLED.push(line); };
@@ -280,22 +281,41 @@ assert.ok(!('REGISTRANT_REMINDERS_V1' in props), 'the retired ledger is not left
     "a registrant's email is unchanged");
 
   // What actually happened: the Dec 14 email went out before leaders were in
-  // it, telling Rosie about Tuesday only. Once this ships she gets one short
-  // note with what was missing, and nothing about Tuesday twice.
+  // it, telling Rosie about Tuesday only. The code first runs on Monday Dec 14.
+  // Rosie gets one short note with what was missing, nothing about Tuesday
+  // twice — and a leader who had no email that week gets NOTHING until the
+  // next Friday email (Max: no "rest of this week" catch-up for leaders).
+  const C = 'carla@example.org';
+  leaderIndex[key('Stitch Club', 'Ashbridge')] = [{ name: 'Carla', emails: [C], notify: true, matched: false }];
+  const sess2 = sess.concat([
+    sessionRow({ Event_ID: 'stitch', Event_Date: new Date(2026, 11, 16, 12, 0), Clean_Title: 'Stitch Club', Location: 'Ashbridge' }),
+    sessionRow({ Event_ID: 'stitch', Event_Date: new Date(2026, 11, 23, 12, 0), Clean_Title: 'Stitch Club', Location: 'Ashbridge' })
+  ]);
   Object.keys(props).filter(k => k.indexOf('WEEKLY_REGISTRANT_EMAIL_V1') === 0).forEach(k => { delete props[k]; });
   sandbox.SENT.length = 0;
   sandbox.resetWeeklyLedgerForTest();
-  sandbox.sendWeeklyRegistrantEmails(sess, regs, { now: new Date(2026, 11, 11, 10, 5), leaderIndex: {} });
+  sandbox.sendWeeklyRegistrantEmails(sess2, regs, { now: new Date(2026, 11, 11, 10, 5), leaderIndex: {} });
   assert.ok(sandbox.SENT.filter(m => m.to === R)[0].body.indexOf('Monday') === -1, 'before: Tuesday only');
-  sandbox.SENT.length = 0;
   sandbox.resetWeeklyLedgerForTest();
-  sandbox.sendWeeklyRegistrantEmails(sess, regs, { now: new Date(2026, 11, 14, 9, 30), leaderIndex });
+  delete sandbox.getWeeklyEmailLedger().leadersFirstWeek; // the old code never wrote it
+  sandbox.SENT.length = 0;
+  sandbox.sendWeeklyRegistrantEmails(sess2, regs, { now: new Date(2026, 11, 14, 9, 30), leaderIndex });
+  assert.strictEqual(sandbox.getWeeklyEmailLedger().leadersFirstWeek, '2026-12-21', 'leaders join fully next week');
+  assert.ok(!sandbox.SENT.some(m => m.to === C), 'no catch-up email to a leader not written to this week');
   const note = sandbox.SENT.filter(m => m.to === R)[0];
   assert.strictEqual(sandbox.SENT.length, 1, 'only Rosie hears anything new');
   assert.strictEqual(note.subject, '2 programs added to your week');
   assert.ok(note.body.indexOf('These are now on your schedule') !== -1, 'worded for a leader');
   assert.ok(note.body.indexOf("Monday T'ai Chi") !== -1 && note.body.indexOf("Friday T'ai Chi") !== -1, 'Monday and Friday');
   assert.strictEqual(note.body.indexOf('with Commitment'), -1, 'Tuesday was already told');
+
+  // The next Friday: Carla's Stitch Club is in her email like anybody's.
+  sandbox.SENT.length = 0;
+  sandbox.resetWeeklyLedgerForTest();
+  sandbox.sendWeeklyRegistrantEmails(sess2, regs, { now: new Date(2026, 11, 18, 10, 5), leaderIndex });
+  const carla = sandbox.SENT.filter(m => m.to === C)[0];
+  assert.ok(carla && carla.body.indexOf('Stitch Club, Wed, Dec 23') === -1 && carla.body.indexOf('Stitch Club, 12:00 PM, Ashbridge (you are leading)') !== -1,
+    'from the following week every leader gets their classes');
 }
 
 console.log('All weekly registrant email tests passed.');
