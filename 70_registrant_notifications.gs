@@ -201,9 +201,12 @@ const WEEKLY_EMAIL_MAIL_PASS = 'weeklyRegistrantEmail';
 
 /**
  * Who has been told about what:
- *   { firstWeek: 'yyyy-MM-dd', weeks: { mondayKey: { email: [sessionKey…] } } }
+ *   { firstWeek: 'yyyy-MM-dd', leadersFirstWeek: 'yyyy-MM-dd',
+ *     weeks: { mondayKey: { email: [sessionKey…] } } }
  * where a sessionKey is "eventId|dateKey". firstWeek is the Monday of the
- * first week this pass ever wrote about — see firstWeeklyEmailWeek_().
+ * first week this pass ever wrote about — see firstWeeklyEmailWeek_();
+ * leadersFirstWeek the same for a leader's own sessions (addLeaderWeeklyItems_),
+ * added in December 2026 without a new key because the stored shape only grew.
  */
 const WEEKLY_EMAIL_LEDGER_PROP_KEY = 'WEEKLY_REGISTRANT_EMAIL_V1';
 const WEEKLY_EMAIL_LEDGER_CHUNK_CHARS = 8000;
@@ -333,12 +336,16 @@ function weeklyLunchNotServing_(row, map, date) {
  * by address. Pure apart from the header map, so the tests drive it directly.
  *
  * Returns { email: { names: [..], weeks: { mondayKey: [item…] } } } where an
- * item is { key, dateKey, date, title, time, location, waitlisted }. Only
- * sessions from today on, never a cancelled session, never an address that
- * cannot be mailed, and one item per session per address even when two
+ * item is { key, dateKey, date, title, time, location, waitlisted, leading }.
+ * Only sessions from today on, never a cancelled session, never an address
+ * that cannot be mailed, and one item per session per address even when two
  * people share the address (a couple), with both names kept for the greeting.
+ *
+ * `leaders` (optional) is { index, weekKeys }: buildProgramLeaderIndex()'s
+ * shape and the weeks a leader's own sessions may be written about. See
+ * addLeaderWeeklyItems_ for why a leader is in this email at all.
  */
-function collectWeeklyEmailItems(sessionRows, registrantRows, weekKeys, todayKey) {
+function collectWeeklyEmailItems(sessionRows, registrantRows, weekKeys, todayKey, leaders) {
   const sessMap = getIndexMap(HEADERS.All_Program_Sessions);
   const regMap = getIndexMap(HEADERS.All_Registrants);
   const sessionsByKey = {};
@@ -400,9 +407,15 @@ function collectWeeklyEmailItems(sessionRows, registrantRows, weekKeys, todayKey
     }
     list.push({
       key, dateKey, date, title, time, waitlisted,
-      location: (session && session.location) || String(row[regMap['Location']] || '').trim()
+      location: (session && session.location) || String(row[regMap['Location']] || '').trim(),
+      leading: false
     });
   });
+
+  if (leaders && leaders.index) {
+    addLeaderWeeklyItems_(byEmail, sessionRows, sessMap, leaders.index,
+      (leaders.weekKeys || []).filter(key => wantedWeeks[key]), todayKey);
+  }
 
   Object.keys(byEmail).forEach(email => {
     Object.keys(byEmail[email].weeks).forEach(weekKey => {
@@ -413,6 +426,75 @@ function collectWeeklyEmailItems(sessionRows, registrantRows, weekKeys, todayKey
     });
   });
   return byEmail;
+}
+
+/**
+ * THE SESSIONS A LEADER IS LEADING (December 2026).
+ *
+ * The weekly email was built from All_Registrants alone, so it only ever knew
+ * what a person had SIGNED UP for. A leader is not a registrant of the class
+ * they teach, and was told nothing about it — unless, by accident, they had
+ * also filled in their own class's form. Rosie Pressman leads Monday, Tuesday
+ * and Friday T'ai Chi; her email for Dec 14 listed Tuesday only, because she
+ * had once submitted the Tuesday form to leave a comment, and that left her an
+ * Active registrant there. Caroline asked, reasonably, why Monday and Friday
+ * were missing and whether Tuesday was the glitch. Both were the same gap.
+ *
+ * So a leader's own upcoming sessions join their week, marked `leading`, from
+ * the session table (the dates are the calendar's, not a roster's). Who counts
+ * as a leader is the same rule the rosters and the door use (99zzp): a row on
+ * Program_Leaders with a Program and Location, NOT a Title_Match proposal
+ * nobody has confirmed — and, because this sends mail, only a row with
+ * Notify_Roster_Changes ticked: that box is the one place a leader has already
+ * said yes to being emailed about their program. The weekly opt-out (99zzf)
+ * still applies to the address, as it does to everyone.
+ *
+ * A leader who is ALSO a registrant of their own session (Rosie on Tuesday)
+ * gets the one line, as leading. Cancelled sessions, Not Serving lunches and
+ * lunch-only rows are left out, the same as for a registrant.
+ */
+function addLeaderWeeklyItems_(byEmail, sessionRows, sessMap, leaderIndex, weekKeys, todayKey) {
+  if (!weekKeys.length) return;
+  const wanted = {};
+  weekKeys.forEach(key => { wanted[key] = true; });
+
+  (sessionRows || []).forEach(row => {
+    const eventId = String(row[sessMap['Event_ID']] || '').trim();
+    const date = coerceDate(row[sessMap['Event_Date']]);
+    if (!eventId || !date || isLunchOnlyEventId(eventId)) return;
+    const dateKey = formatDateKey(date);
+    if (dateKey < todayKey) return;
+    const weekKey = mondayOfDateKey_(dateKey);
+    if (!wanted[weekKey]) return;
+    const title = String(row[sessMap['Clean_Title']] || '').trim();
+    const location = String(row[sessMap['Location']] || '').trim();
+    if (!title || !location || isCancelledSessionTitle_(title)) return;
+    if (sessMap['Status'] !== undefined && isCancelledSessionStatus(row[sessMap['Status']])) return;
+
+    const leaders = leaderIndex[leaderProgramKey(title, location)] || [];
+    leaders.forEach(leader => {
+      if (!leader || leader.matched || !leader.notify) return;
+      (leader.emails || []).forEach(raw => {
+        const email = String(raw || '').trim().toLowerCase();
+        if (!isPlausibleEmail(email)) return;
+        const key = `${eventId}|${dateKey}`;
+        const person = byEmail[email] || (byEmail[email] = { email, names: [], weeks: {} });
+        // A registrant row that already named this address wins the greeting.
+        if (leader.name && person.names.length === 0) person.names.push(leader.name);
+        const list = person.weeks[weekKey] || (person.weeks[weekKey] = []);
+        const existing = list.filter(item => item.key === key)[0];
+        if (existing) {
+          existing.leading = true;
+          existing.waitlisted = false;
+          return;
+        }
+        list.push({
+          key, dateKey, date, title, location, waitlisted: false, leading: true,
+          time: weeklySessionTimeLabel_(row, sessMap, date)
+        });
+      });
+    });
+  });
 }
 
 /**
@@ -459,7 +541,7 @@ function itemLine_(item, withDate) {
   if (withDate) parts.push(Utilities.formatDate(item.date, TIMEZONE, 'EEE, MMM d'));
   if (item.time) parts.push(item.time);
   if (item.location) parts.push(item.location);
-  return `  • ${parts.join(', ')}`;
+  return `  • ${parts.join(', ')}${item.leading ? ' (you are leading)' : ''}`;
 }
 
 /**
@@ -497,10 +579,13 @@ function buildWeeklyEmailBody(names, weekKey, items, todayKey, email) {
   const active = items.filter(item => !item.waitlisted);
   const waiting = items.filter(item => item.waitlisted);
   const underWay = todayKey > shiftDateKey_(weekKey, -1);
+  const leading = active.some(item => item.leading);
+  const registered = items.some(item => !item.leading);
+  const what = leading ? 'on your schedule' : 'you are registered for';
   const lines = [greetingFor_(names), ''];
   lines.push(underWay
-    ? `Here is everything you are registered for in the rest of this week (${weekRangeLabel_(weekKey)}):`
-    : `Here is everything you are registered for next week (${weekRangeLabel_(weekKey)}):`);
+    ? `Here is everything ${what} in the rest of this week (${weekRangeLabel_(weekKey)}):`
+    : `Here is everything ${what} next week (${weekRangeLabel_(weekKey)}):`);
   let day = '';
   active.forEach(item => {
     if (item.dateKey !== day) {
@@ -519,8 +604,14 @@ function buildWeeklyEmailBody(names, weekKey, items, todayKey, email) {
   lines.push('');
   lines.push('This is your one reminder for the week. If you sign up for something else this week, ' +
     'we will send a short note about just that.');
-  lines.push('');
-  lines.push('If you can no longer make something, please let us know so the place can go to somebody else.');
+  if (registered) {
+    lines.push('');
+    lines.push('If you can no longer make something, please let us know so the place can go to somebody else.');
+  }
+  if (leading) {
+    lines.push('');
+    lines.push('If you cannot lead a session, please let the office know as soon as you can.');
+  }
   weeklyOptOutFooterLines(email).forEach(line => lines.push(line));
   return lines.join('\n');
 }
@@ -536,16 +627,25 @@ function buildAddedToWeekSubject(added) {
 
 function buildAddedToWeekBody(names, weekKey, added, email) {
   const lines = [greetingFor_(names), ''];
-  lines.push(added.length === 1
-    ? `You are now registered for this, in the week of ${weekRangeLabel_(weekKey)}:`
-    : `You are now registered for these, in the week of ${weekRangeLabel_(weekKey)}:`);
+  const leading = added.some(item => item.leading);
+  if (leading) {
+    lines.push(added.length === 1
+      ? `This is now on your schedule, in the week of ${weekRangeLabel_(weekKey)}:`
+      : `These are now on your schedule, in the week of ${weekRangeLabel_(weekKey)}:`);
+  } else {
+    lines.push(added.length === 1
+      ? `You are now registered for this, in the week of ${weekRangeLabel_(weekKey)}:`
+      : `You are now registered for these, in the week of ${weekRangeLabel_(weekKey)}:`);
+  }
   lines.push('');
   added.forEach(item => lines.push(itemLine_(item, true)));
   ashbridgeDirectionsLines_(added.filter(item => !item.waitlisted)).forEach(line => lines.push(line));
   lines.push('');
   lines.push('Everything else in your week is as in our last email.');
   lines.push('');
-  lines.push('If you can no longer make it, please let us know so the place can go to somebody else.');
+  lines.push(added.every(item => item.leading)
+    ? 'If you cannot lead a session, please let the office know as soon as you can.'
+    : 'If you can no longer make it, please let us know so the place can go to somebody else.');
   weeklyOptOutFooterLines(email).forEach(line => lines.push(line));
   return lines.join('\n');
 }
@@ -608,7 +708,21 @@ function sendWeeklyRegistrantEmails(sessionRows, registrantRows, options) {
     getOrCreateSheet(ss, SHEET_NAMES.PROGRAM_DASHBOARD), HEADERS.All_Program_Sessions, 'Event_ID');
   const rows = registrantRows || getSectionedRows(
     getOrCreateSheet(ss, SHEET_NAMES.REGISTRANT_DASH), HEADERS.All_Registrants, 'Event_ID');
-  const byEmail = collectWeeklyEmailItems(sessions, rows, weekKeys, todayKey);
+  // Leaders join from the first week this code could have written about —
+  // decided once, by the same Monday-to-Wednesday rule as firstWeek, so the
+  // day this ships a leader is not sent a week that is nearly over.
+  if (!ledger.leadersFirstWeek) {
+    ledger.leadersFirstWeek = firstWeeklyEmailWeek_(todayKey);
+    __weeklyEmailLedgerDirty = true;
+  }
+  let leaderIndex = opts.leaderIndex || null;
+  if (!leaderIndex) {
+    try { leaderIndex = buildProgramLeaderIndex() || {}; } catch (err) { leaderIndex = {}; }
+  }
+  const byEmail = collectWeeklyEmailItems(sessions, rows, weekKeys, todayKey, {
+    index: leaderIndex,
+    weekKeys: weekKeys.filter(weekKey => weekKey >= ledger.leadersFirstWeek)
+  });
 
   const weeklyCounts = {};
   // Addresses that asked to stop (99zzf). Dropped before anything is planned,

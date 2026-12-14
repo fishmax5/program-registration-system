@@ -51,6 +51,7 @@ this.weeklyEmailIsDue_ = weeklyEmailIsDue_;
 this.mondayOfDateKey_ = mondayOfDateKey_;
 this.shiftDateKey_ = shiftDateKey_;
 this.collectWeeklyEmailItems = collectWeeklyEmailItems;
+this.leaderProgramKey = leaderProgramKey;
 this.resetWeeklyLedgerForTest = function () { __weeklyEmailLedgerCache = null; __weeklyEmailLedgerDirty = false; };
 log = function () {};
 spoolOfficeNote = function (section, line) { SPOOLED.push(line); };
@@ -213,6 +214,88 @@ assert.ok(!('REGISTRANT_REMINDERS_V1' in props), 'the retired ledger is not left
   assert.strictEqual(served.length, 2, 'a lunch that is being served is still listed');
   assert.ok(served.every(item => item.time.charAt(0) !== '='), 'no formula on any line');
   sandbox.isLunchOfferedOn = realOffered;
+}
+
+
+// ---------------------------------------------------------------------------
+// Dec 2026: a LEADER's own sessions are in their week. Rosie leads Monday,
+// Tuesday and Friday T'ai Chi; her email listed Tuesday only, because she had
+// once submitted the Tuesday form and was an Active registrant there.
+// ---------------------------------------------------------------------------
+{
+  const R = 'rosalie.pressman@example.org';
+  const key = (t, l) => sandbox.leaderProgramKey(t, l);
+  const leaderIndex = {};
+  const lead = (title, extra) => {
+    leaderIndex[key(title, 'Ashbridge')] = [Object.assign({ name: 'Rosie Pressman', emails: [R], notify: true, matched: false }, extra || {})];
+  };
+  lead("Monday T'ai Chi");
+  lead("T'ai Chi with Commitment");
+  lead("Friday T'ai Chi");
+  // A proposal nobody confirmed, and a leader who has not said yes to mail.
+  leaderIndex[key('Chess', 'Ashbridge')] = [{ name: 'Guess', emails: ['guess@example.org'], notify: true, matched: true }];
+  leaderIndex[key('Knitting', 'Ashbridge')] = [{ name: 'Quiet', emails: ['quiet@example.org'], notify: false, matched: false }];
+
+  const sess = [
+    sessionRow({ Event_ID: 'mon', Event_Date: new Date(2026, 11, 14, 10, 30), Event_End: new Date(2026, 11, 14, 11, 30), Clean_Title: "Monday T'ai Chi", Location: 'Ashbridge' }),
+    sessionRow({ Event_ID: 'tue', Event_Date: new Date(2026, 11, 15, 10, 30), Event_End: new Date(2026, 11, 15, 11, 30), Clean_Title: "T'ai Chi with Commitment", Location: 'Ashbridge' }),
+    sessionRow({ Event_ID: 'fri', Event_Date: new Date(2026, 11, 18, 10, 30), Event_End: new Date(2026, 11, 18, 11, 30), Clean_Title: "Friday T'ai Chi", Location: 'Ashbridge' }),
+    sessionRow({ Event_ID: 'chess', Event_Date: new Date(2026, 11, 16, 12, 0), Clean_Title: 'Chess', Location: 'Ashbridge' }),
+    sessionRow({ Event_ID: 'knit', Event_Date: new Date(2026, 11, 16, 14, 0), Clean_Title: 'Knitting', Location: 'Ashbridge' }),
+    sessionRow({ Event_ID: 'fri2', Event_Date: new Date(2026, 11, 25, 10, 30), Clean_Title: "CANCELLED: Friday T'ai Chi", Location: 'Ashbridge' })
+  ];
+  const regs = [
+    regRow({ Event_ID: 'tue', Event_Date: d(2026, 12, 15), Event: "T'ai Chi with Commitment", Name: 'Rosie Pressman', Email: R, Program_Status: 'Active' }),
+    regRow({ Event_ID: 'tue', Event_Date: d(2026, 12, 15), Event: "T'ai Chi with Commitment", Name: 'Debbie', Email: 'debbie@example.org', Program_Status: 'Active' })
+  ];
+
+  const items = sandbox.collectWeeklyEmailItems(sess, regs, ['2026-12-14'], '2026-12-12',
+    { index: leaderIndex, weekKeys: ['2026-12-14'] });
+  const rosie = items[R].weeks['2026-12-14'];
+  assert.strictEqual(JSON.stringify(rosie.map(i => i.title)), JSON.stringify(["Monday T'ai Chi", "T'ai Chi with Commitment", "Friday T'ai Chi"]),
+    'all three classes she leads, in day order');
+  assert.ok(rosie.every(i => i.leading), 'each marked as leading, Tuesday too though she is also on its roster');
+  assert.strictEqual(rosie.filter(i => i.key === 'tue|2026-12-15').length, 1, 'Tuesday listed once');
+  assert.ok(!items['guess@example.org'], 'an unconfirmed Title_Match proposal is not mailed');
+  assert.ok(!items['quiet@example.org'], 'a leader without Notify_Roster_Changes is not mailed');
+  assert.ok(!items['debbie@example.org'].weeks['2026-12-14'][0].leading, 'a registrant is not marked leading');
+
+  const none = sandbox.collectWeeklyEmailItems(sess, regs, ['2026-12-14'], '2026-12-12',
+    { index: leaderIndex, weekKeys: [] });
+  assert.strictEqual(none[R].weeks['2026-12-14'].length, 1, 'outside the leader weeks: only what she registered for');
+
+  // The Friday email itself.
+  sandbox.SENT.length = 0;
+  sandbox.resetWeeklyLedgerForTest();
+  sandbox.sendWeeklyRegistrantEmails(sess, regs, { now: new Date(2026, 11, 11, 10, 5), leaderIndex });
+  const mail = sandbox.SENT.filter(m => m.to === R)[0];
+  assert.ok(mail, 'Rosie gets her weekly email');
+  assert.ok(mail.body.indexOf('Here is everything on your schedule next week') !== -1, 'says schedule, not registered');
+  assert.ok(mail.body.indexOf("Monday T'ai Chi, 10:30 AM – 11:30 AM, Ashbridge (you are leading)") !== -1, 'Monday, marked');
+  assert.ok(mail.body.indexOf("Friday T'ai Chi, 10:30 AM – 11:30 AM, Ashbridge (you are leading)") !== -1, 'Friday, marked');
+  assert.ok(mail.body.indexOf('If you cannot lead a session') !== -1, 'the leader sign-off');
+  assert.strictEqual(mail.body.indexOf('so the place can go to somebody else'), -1, '...and not the registrant one');
+  const debbie = sandbox.SENT.filter(m => m.to === 'debbie@example.org')[0];
+  assert.ok(debbie.body.indexOf('you are registered for next week') !== -1 && debbie.body.indexOf('(you are leading)') === -1,
+    "a registrant's email is unchanged");
+
+  // What actually happened: the Dec 14 email went out before leaders were in
+  // it, telling Rosie about Tuesday only. Once this ships she gets one short
+  // note with what was missing, and nothing about Tuesday twice.
+  Object.keys(props).filter(k => k.indexOf('WEEKLY_REGISTRANT_EMAIL_V1') === 0).forEach(k => { delete props[k]; });
+  sandbox.SENT.length = 0;
+  sandbox.resetWeeklyLedgerForTest();
+  sandbox.sendWeeklyRegistrantEmails(sess, regs, { now: new Date(2026, 11, 11, 10, 5), leaderIndex: {} });
+  assert.ok(sandbox.SENT.filter(m => m.to === R)[0].body.indexOf('Monday') === -1, 'before: Tuesday only');
+  sandbox.SENT.length = 0;
+  sandbox.resetWeeklyLedgerForTest();
+  sandbox.sendWeeklyRegistrantEmails(sess, regs, { now: new Date(2026, 11, 14, 9, 30), leaderIndex });
+  const note = sandbox.SENT.filter(m => m.to === R)[0];
+  assert.strictEqual(sandbox.SENT.length, 1, 'only Rosie hears anything new');
+  assert.strictEqual(note.subject, '2 programs added to your week');
+  assert.ok(note.body.indexOf('These are now on your schedule') !== -1, 'worded for a leader');
+  assert.ok(note.body.indexOf("Monday T'ai Chi") !== -1 && note.body.indexOf("Friday T'ai Chi") !== -1, 'Monday and Friday');
+  assert.strictEqual(note.body.indexOf('with Commitment'), -1, 'Tuesday was already told');
 }
 
 console.log('All weekly registrant email tests passed.');
