@@ -2676,17 +2676,29 @@ function findNearestSessionForProgram(program, location, wantedDateKey) {
 
   const matches = [];
   getSectionedRows(dash, headers, 'Event_ID').forEach(row => {
-    if (normalizeNameKey(row[map['Clean_Title']]) !== wanted) return;
+    const byTitle = normalizeNameKey(row[map['Clean_Title']]) === wanted;
+    // A row whose Clean_Title was knocked out of place by hand still carries
+    // its program in its Event_ID (99zzs). A row of another name is checked
+    // only on the wanted date, so a walk-in costs a digest per row that day and
+    // per row of this program, not one per row on the tab.
+    if (!byTitle && !wantedDateKey) return;
     const rowLocation = String(row[map['Location']] || '').trim();
     if (location && rowLocation !== location) return;
     const date = coerceDate(row[map['Event_Date']]);
     if (!date) return;
     if (wantedDateKey && formatDateKey(date) !== wantedDateKey) return;
+    // `verified`: the row's own Event_ID agrees it is this program. A title
+    // typed onto the wrong row still matches by name, so on the same day the
+    // row the id vouches for wins.
+    const verified = sessionRowIsProgram_(row, map, program);
+    if (!byTitle && !verified) return;
+    const title = byTitle ? String(row[map['Clean_Title']] || '').trim() : String(program || '').trim();
     matches.push({
+      verified,
       date,
       dateKey: formatDateKey(date),
       location: rowLocation,
-      title: String(row[map['Clean_Title']] || '').trim(),
+      title,
       eventId: String(row[map['Event_ID']] || '').trim(),
       eventTime: formatTimeRange(date, map['Event_End'] === undefined ? '' : row[map['Event_End']]),
       // The four facts a DESK booking needs beyond a walk-in's: where the
@@ -2700,7 +2712,7 @@ function findNearestSessionForProgram(program, location, wantedDateKey) {
         isAssistanceColumnValue(row[map['Personalized_Assistance']]),
       // A [Signing] drop-in (99zzn): no walk-in question, like an always-open event.
       isSigning: map['No_Registration'] !== undefined &&
-        isSigningSession(row[map['Clean_Title']], row[map['No_Registration']]),
+        isSigningSession(title, row[map['No_Registration']]),
       formId: String(row[map['Form_ID']] || '').trim(),
       lunchType: ''
     });
@@ -2708,6 +2720,7 @@ function findNearestSessionForProgram(program, location, wantedDateKey) {
   if (matches.length === 0) return null;
 
   matches.sort((a, b) => {
+    if (a.dateKey === b.dateKey && a.verified !== b.verified) return a.verified ? -1 : 1;
     const rank = c => (c.dateKey === todayKey ? 0 : (c.dateKey > todayKey ? 1 : 2));
     if (rank(a) !== rank(b)) return rank(a) - rank(b);
     if (rank(a) === 2) return b.date - a.date; // past: newest first
