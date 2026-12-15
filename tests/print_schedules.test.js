@@ -333,26 +333,29 @@ check('overlay: see-through layer, background page, and safe settings', () => {
   ['../bg.png', 'bg.gif', 'javascript:x.png', 'http://x.org/b.png', 'a b.png'].forEach(v => assert.ok(!P.printBackgroundOk_(v), v));
   // The gallery offers each overlay, and a save-to-phone button per picture.
   const html = get(plain, 'index.html');
-  assert.ok(html.includes('monthly-ashbridge-2026-12-overlay.svg') && html.includes('Ready to post'));
+  assert.ok(html.includes('monthly-ashbridge-2026-12-overlay.svg') && html.includes('More formats, for designers'));
   assert.ok(html.includes('download="NHSC Ashbridge Week of December 14 – 18 2026.png"'));
 });
-check('phone slides: large plain text, a cover, days packed by week, and a split past 20', () => {
+check('phone slides: one set per week, large plain text, a cover, and a split past 20 (Max, Dec 15)', () => {
   const ev = [
     at('Ashbridge', '2026-12-14', '10:00', '11:00', 'T’ai Chi 1 [Open to All]'),
     at('Ashbridge', '2026-12-14', '13:00', '14:00', 'Bingocise (Week 3/10)'),
     at('Ashbridge', '2026-12-14', '18:00', '20:00', 'Winter Solstice Cookie Exchange'),
     at('Zoom', '2026-12-15', '12:00', '13:00', 'Health Zoom w/ Marisa'),
     at('Ashbridge', '2026-12-15', '10:30', '11:30', '[OFFSITE @ PALM] Chair Yoga w/ Roe', 'PALM, Ardmore, PA'),
+    at('Ashbridge', '2026-12-15', '10:00', '12:00', 'No Glee Club'),
     at('Ashbridge', '2026-12-17', '10:00', '12:00', 'No Glee Club'),
-    at('Ashbridge', '2026-12-10', '10:00', '12:00', 'No Glee Club'),
-    at('Ashbridge', '2026-12-06', '08:00', '12:00', 'Garden Workday'),
-    allDay('Ashbridge', '2026-12-09', '2026-12-10', 'Ashbridge Closed - Parking Lot Inaccessible for Maintenance'),
-    allDay('Ashbridge', '2026-12-28', '2027-01-01', 'Closed for Winter Holidays')
+    at('Ashbridge', '2026-12-20', '08:00', '12:00', 'Garden Workday'),
+    at('Ashbridge', '2026-12-10', '10:00', '11:00', 'Last week, not on these slides'),
+    allDay('Ashbridge', '2026-12-16', '2026-12-17', 'Ashbridge Closed - Parking Lot Inaccessible for Maintenance'),
+    allDay('Ashbridge', '2026-12-21', '2026-12-25', 'Closed for Winter Holidays')
   ];
   const built = P.printBuildScheduleFiles_(ev, '2026-12-13', {});
   const names = Array.from(built.files.filter(f => f.kind === 'phone'), f => f.name);
-  const ash = names.filter(n => /^phone-ashbridge-2026-12-\d\d\.svg$/.test(n));
-  assert.ok(ash[0] === 'phone-ashbridge-2026-12-01.svg' && ash.length >= 4, ash.join());
+  assert.ok(!names.some(n => /^phone-ashbridge-2026-12-\d\d\.svg$/.test(n)), 'no month sets');
+  const ash = names.filter(n => /^phone-ashbridge-2026-12-14-\d\d\.svg$/.test(n));
+  assert.ok(ash[0] === 'phone-ashbridge-2026-12-14-01.svg' && ash.length >= 3, ash.join());
+  assert.ok(names.includes('phone-ashbridge-2026-12-21-01.svg'), 'next week too');
   const get = n => built.files.find(f => f.name === n).content;
   const all = ash.map(get).join('');
   const cover = get(ash[0]);
@@ -365,36 +368,61 @@ check('phone slides: large plain text, a cover, days packed by week, and a split
     const small = (svg.match(/font-size="([\d.]+)"/g) || []).map(x => Number(x.slice(11, -1))).filter(x => x < 34);
     assert.ok(small.every(x => x === 28 || x === 22 || x === 30), `${n} has small text ${small}`);
   });
-  // The cover: closures with plain reasons, weekend and evening events, grouped cancellations.
-  assert.ok(cover.includes('>DECEMBER 2026</text>') && cover.includes('>What to know this month</text>'));
+  // The cover: the week's closures with plain reasons, weekend and evening events, grouped cancellations.
+  assert.ok(cover.includes('>WEEK OF DEC 14</text>') && cover.includes('>What to know this week</text>'));
   const words = cover.replace(/<\/text>/g, ' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
-  assert.ok(words.includes('Wednesday, December 9 (Parking Lot Inaccessible for Maintenance)'), 'closure reason');
-  assert.ok(words.includes('Monday, December 28 to Thursday, December 31 (Winter Holidays)'), 'closure run');
-  assert.ok(cover.includes('>Sunday, Dec 6, 8:00 AM – 12:00 PM</text>') && cover.includes('>Garden Workday</text>'), 'weekend event');
+  assert.ok(words.includes('Wednesday, December 16 (Parking Lot Inaccessible for Maintenance)'), 'closure reason');
+  assert.ok(cover.includes('>Sunday, Dec 20, 8:00 AM – 12:00 PM</text>') && cover.includes('>Garden Workday</text>'), 'weekend event');
   assert.ok(cover.includes('>Monday, Dec 14, 6:00 PM – 8:00 PM</text>'), 'evening event');
-  assert.ok(cover.includes('>Glee Club: Dec 10 and 17</text>'), 'cancellations grouped');
+  assert.ok(words.includes('Glee Club: Tuesday, Dec 15 and Thursday, Dec 17'), 'cancellations grouped');
+  assert.ok(!all.includes('Last week'), 'only this week');
   // Plain words on the day slides.
   assert.ok(all.includes('>T’ai Chi 1 (open to all)</text>') && !/Week 3\/10|\[/.test(all), 'tags in words');
   assert.ok(all.includes('>At PALM: Chair Yoga with Roe</text>'), 'off-site place');
   assert.ok(all.includes('>Health Talk with Marisa</text>') && all.includes('>On Zoom</text>'), 'Zoom spelled out');
   assert.ok(all.includes('>6:00 – 8:00 PM</text>'), 'evening time says PM');
   assert.ok(all.includes('>Glee Club is cancelled</text>'), 'cancelled in words');
-  assert.ok(/Monday to Thursday, Dec 28–31<\/text>/.test(all), 'closed days in a row share a block');
-  // Light days in one week share a slide; weeks never mix.
-  assert.ok(all.includes('>MONDAY + TUESDAY</text>') || all.includes('>MONDAY TO THURSDAY</text>'), 'packed');
+  const next = names.filter(n => /^phone-ashbridge-2026-12-21-/.test(n)).map(get).join('');
+  assert.ok(/Monday to Thursday, Dec 21–24<\/text>/.test(next), 'closed days in a row share a block');
   // Program text is 34px.
   assert.ok(/font-size="34"[^>]*>Bingocise<\/text>/.test(all), '34px program text');
-  // The gallery lists the set, and a month past 20 slides is split into posts.
+  // Zips for the set, dated and fixed, named for the phone's photos.
+  const zips = built.manifest.zips;
+  const dated = zips.find(z => z.name === 'phone-ashbridge-2026-12-14.zip');
+  const fixed = zips.find(z => z.name === 'phone-ashbridge-this-week.zip');
+  assert.ok(dated && fixed && JSON.stringify(dated.files) === JSON.stringify(fixed.files));
+  assert.strictEqual(JSON.stringify(dated.files[0]), JSON.stringify(['phone-ashbridge-2026-12-14-01.png', 'NHSC Ashbridge week of Dec 14 - 01.png']));
+  assert.ok(zips.some(z => z.name === 'phone-ashbridge-next-week.zip'));
+  // The gallery: this week first, one Save all button, each slide savable.
   const html = built.files.find(f => f.name === 'index.html').content;
-  assert.ok(html.includes('Phone slides, large print') && html.includes('download="NHSC Ashbridge December 2026 phone 01.png"'));
+  assert.ok(html.indexOf('id="week1"') < html.indexOf('id="months"'), 'weeks first');
+  assert.ok(html.includes(`>Save all ${ash.length} slides</button>`) && html.includes('data-zip="phone-ashbridge-2026-12-14.zip"'));
+  assert.ok(html.includes('download="NHSC Ashbridge week of Dec 14 - 01.png"'));
+  assert.ok(/src="phone-ashbridge-2026-12-14-01\.png" data-svg="phone-ashbridge-2026-12-14-01\.svg"/.test(html), 'shows the picture, SVG as stand-in');
   const busy = [];
-  for (let d = 1; d <= 31; d++) {
-    const day = `2027-01-${('0' + d).slice(-2)}`;
-    for (let i = 0; i < 10; i++) busy.push(at('Ashbridge', day, '10:00', '11:00', `Program ${i} with a fairly long presenter name here`));
+  for (let d = 14; d <= 18; d++) {
+    for (let i = 0; i < 25; i++) busy.push(at('Ashbridge', `2026-12-${d}`, '10:00', '11:00', `Program ${i} with a fairly long presenter name here`));
   }
   const big = P.printBuildScheduleFiles_(busy, '2026-12-13', {});
   assert.ok(big.manifest.tight.some(t => t.layout === 'phone' && /more than one post/.test(t.why)));
-  assert.ok(/Ashbridge · January 2027 · post 2 of \d/.test(big.files.find(f => f.name === 'index.html').content));
+  assert.ok(/a post holds 20/.test(big.files.find(f => f.name === 'index.html').content));
+});
+check('links that never change, and day striping on the weekly flyer (Max, Dec 15)', () => {
+  const ev = [at('Ashbridge', '2026-12-14', '10:00', '11:00', 'Bingocise'), at('Ashbridge', '2026-12-22', '10:00', '11:00', 'Book Club')];
+  const built = P.printBuildScheduleFiles_(ev, '2026-12-13', {});
+  const file = n => built.files.find(f => f.name === n);
+  assert.strictEqual(file('weekly-ashbridge-this-week.svg').content, file('weekly-ashbridge-2026-12-14.svg').content);
+  assert.strictEqual(file('weekly-ashbridge-next-week-letter.svg').content, file('weekly-ashbridge-2026-12-21-letter.svg').content);
+  const l = built.manifest.links.Ashbridge;
+  assert.strictEqual(l.thisWeek.label, 'Week of December 14 – 18, 2026');
+  assert.strictEqual(l.thisWeek.phoneZip, 'phone-ashbridge-this-week.zip');
+  assert.ok(built.manifest.links.Narberth.thisWeek.phoneZip && !built.manifest.links.Narberth.thisWeek.flyer, 'Narberth: slides, no flyer');
+  const html = file('index.html').content;
+  ['weekly-ashbridge-this-week.png', 'weekly-ashbridge-this-week.pdf', 'phone-ashbridge-this-week.zip',
+    'monthly-ashbridge-this-month.pdf', 'monthly-narberth-next-month.png'].forEach(h => assert.ok(html.includes(`data-href="${h}"`), h));
+  // Every other day on the weekly flyer has a visible band.
+  const flyer = file('weekly-ashbridge-2026-12-14.svg').content;
+  assert.ok((flyer.match(/fill="#1c4a44" fill-opacity="0\.1"/g) || []).length === 2, 'Tuesday and Thursday striped');
 });
 check('website links, Canva footer and shared fonts (Max, Dec 15)', () => {
   const ev = [at('Ashbridge', '2026-12-14', '10:00', '11:00', 'Bingocise'), at('Narberth', '2027-01-05', '10:00', '11:00', 'Book Club')];
@@ -413,15 +441,15 @@ check('website links, Canva footer and shared fonts (Max, Dec 15)', () => {
   // Weekday bar in the header face, as the phone slides' headings are.
   assert.ok(/Archivo Black[^>]*>MONDAY<\/text>/.test(month));
   // The phone header: the day at 96px in Archivo Black, the site line spaced between rules.
-  const slide = built.files.find(f => /^phone-ashbridge-2026-12-02\.svg$/.test(f.name)).content;
+  const slide = built.files.find(f => /^phone-ashbridge-2026-12-14-02\.svg$/.test(f.name)).content;
   assert.ok(/font-size="96" font-family="'Archivo Black'/.test(slide) || /font-size="9\d(\.\d+)?" font-family="'Archivo Black'/.test(slide));
   assert.ok(/font-size="44"[^>]*letter-spacing="2\.64"[^>]*>NEW HORIZONS · ASHBRIDGE<\/text>/.test(slide), 'site name in the footer, larger');
   // Max, Dec 15 (2): a bigger date line, no rules outside the arch, no footer panel, "Closures".
   assert.ok(/font-size="64"[^>]*>December /.test(slide), '64px date');
   assert.ok(!/<line x1="150"/.test(slide), 'no rules');
   assert.ok(!/<rect x="30" y="745"/.test(month), 'footer on the page background');
-  const closedEv = ev.concat([allDay('Ashbridge', '2026-12-09', '2026-12-10', 'Closed - Parking Lot Work')]);
-  const cover = P.printBuildScheduleFiles_(closedEv, '2026-12-13', {}).files.find(f => f.name === 'phone-ashbridge-2026-12-01.svg').content;
+  const closedEv = ev.concat([allDay('Ashbridge', '2026-12-16', '2026-12-17', 'Closed - Parking Lot Work')]);
+  const cover = P.printBuildScheduleFiles_(closedEv, '2026-12-13', {}).files.find(f => f.name === 'phone-ashbridge-2026-12-14-01.svg').content;
   assert.ok(cover.includes('>Closures</text>') && !cover.includes('Center closed'));
 });
 check('single calendar mode: both sites on one calendar, labelled (Max, Dec 15)', () => {
