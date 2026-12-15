@@ -72,13 +72,40 @@ check('off: no files and no calendar reads', () => {
   assert.strictEqual(files.length, 0);
   assert.strictEqual(calendarReads, 0);
 });
-check('on: the hourly throttle holds between rebuilds unless forced', () => {
+check('on: no build on an ordinary run once today is built (Max, Dec 15: hourly was too often)', () => {
   props[SETTINGS_KEY] = JSON.stringify({ enabled: true });
   props[BUILT_KEY] = String(Date.now());
-  assert.strictEqual(P.buildPrintScheduleFilesForPublish_({}).length, 0);
-  assert.strictEqual(calendarReads, 0);
-  delete props[SETTINGS_KEY];
-  delete props[BUILT_KEY];
+  const fmt = sandbox.Utilities.formatDate;
+  sandbox.Utilities.formatDate = (d, tz, f) => (f === 'H' ? '14' : '2026-12-13');
+  try {
+    assert.strictEqual(P.buildPrintScheduleFilesForPublish_({}).length, 0);
+    assert.strictEqual(calendarReads, 0);
+  } finally {
+    sandbox.Utilities.formatDate = fmt;
+    delete props[SETTINGS_KEY];
+    delete props[BUILT_KEY];
+  }
+});
+check('build timing: after a sync, each morning once, and on demand (Max, Dec 15)', () => {
+  const due = (opts, day, hour, lastDay) => P.printBuildIsDue_(opts, day, hour, lastDay);
+  // Forced (Rebuild Printed Schedules Now) and after a sync: always.
+  assert.strictEqual(due({ force: true }, '2026-12-15', 14, '2026-12-15'), true);
+  assert.strictEqual(due({ afterSync: true }, '2026-12-15', 14, '2026-12-15'), true);
+  assert.strictEqual(due({ afterSync: true }, '2026-12-15', 3, '2026-12-15'), true);
+  // Ordinary hourly runs: only the first at or after 6 AM on a day with no build.
+  assert.strictEqual(due({}, '2026-12-15', 5, '2026-12-14'), false);
+  assert.strictEqual(due({}, '2026-12-15', 6, '2026-12-14'), true);
+  assert.strictEqual(due({}, '2026-12-15', 9, ''), true);
+  assert.strictEqual(due({}, '2026-12-15', 7, '2026-12-15'), false);   // the 5 AM sync built today
+  assert.strictEqual(due({}, '2026-12-15', 23, '2026-12-15'), false);
+  // The publisher passes the sync flag through, and the sync sets it.
+  assert.ok(/printAfterSync: true/.test(src), 'the end of a sync asks for a print build');
+  assert.ok(/afterSync: !!opts\.printAfterSync/.test(src), 'the publisher passes it on');
+  assert.ok(!/PRINT_SCHEDULES_REBUILD_MS/.test(src), 'the hourly throttle is gone');
+  // The menu item and its usage wrapper.
+  assert.ok(/menuFn_\('rebuildPrintSchedulesNow'\)/.test(src));
+  assert.strictEqual(typeof P.menu_rebuildPrintSchedulesNow, 'function');
+  assert.strictEqual(typeof P.rebuildPrintSchedulesNow, 'function');
 });
 check('settings: only https links are kept', () => {
   props[SETTINGS_KEY] = JSON.stringify({ enabled: true, donateUrl: 'javascript:alert(1)', appealUrl: 'http://x.org' });

@@ -282,7 +282,8 @@ function refreshPublicScheduleSnapshot() {
 function refreshPublicScheduleSnapshotAfterSync_() {
   try {
     const snapshot = buildScheduleSnapshot_();
-    if (snapshot && snapshot.ok !== false) publishPublicPagesAfterBuild_(snapshot);
+    // printAfterSync: the printed schedules (99zzs) rebuild after each sync.
+    if (snapshot && snapshot.ok !== false) publishPublicPagesAfterBuild_(snapshot, { printAfterSync: true });
   } catch (err) {
     log(`⚠️ Public schedule snapshot was not rebuilt after the sync (${err}).`);
   }

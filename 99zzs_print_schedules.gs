@@ -8,8 +8,10 @@
 // "Week of …" flyer. Both follow written house rules (the monthly calendar's
 // style sheet and the weekly flyer's builder), and both drift from the
 // calendars the moment a program moves. This file applies those same rules to
-// the calendars directly, every hour, so the printed schedule is never older
-// than the last calendar edit.
+// the calendars directly, after each calendar sync from the sheet and once
+// each morning, so the printed schedule follows the calendars without anyone
+// retyping it. Admin ▸ Sign-In & Door ▸ Rebuild Printed Schedules Now covers
+// an edit that can't wait.
 //
 // WHERE THE DATA COMES FROM, AND WHY NOT THE SNAPSHOT. The public snapshot
 // (86) is built for sign-ups: it drops cancelled sessions, past days, tentative
@@ -51,15 +53,20 @@
 //
 // OFF UNTIL TURNED ON. Publishing rides on the public-pages publisher (99zu)
 // and adds nothing to it unless PRINT_SCHEDULES_SETTINGS_V1 says enabled —
-// Admin ▸ Sign-In & Door ▸ Printed Schedules on GitHub Pages…. It rebuilds at
-// most once an hour, and pushes only files whose content changed.
+// Admin ▸ Sign-In & Door ▸ Printed Schedules on GitHub Pages…. It rebuilds
+// when a calendar sync finishes, once each morning from 6 AM (skipped if a
+// sync already built that day; the daily sync runs at 5), and on Rebuild
+// Printed Schedules Now — never on every hourly public pages run (Max, Dec 15:
+// hourly was far too often). It pushes only files whose content changed.
 //
 // QR CODES are drawn here (printQrMatrix_, byte mode, level M), not copied
 // from Canva, so their targets are settings, not pictures.
 
 const PRINT_SCHEDULES_SETTINGS_PROP_KEY = 'PRINT_SCHEDULES_SETTINGS_V1';
 const PRINT_SCHEDULES_BUILT_PROP_KEY = 'PRINT_SCHEDULES_BUILT_V1';
-const PRINT_SCHEDULES_REBUILD_MS = 55 * 60 * 1000;
+// The morning build: the first public pages run at or after this local hour
+// builds, unless something already built that day.
+const PRINT_SCHEDULES_MORNING_HOUR = 6;
 const PRINT_SCHEDULES_FOLDER = 'print';
 
 const PRINT_SCHEDULES_DEFAULTS = {
@@ -2037,9 +2044,19 @@ function printReadCalendarEvents_(fromKey, toKeyExclusive) {
 }
 
 /**
- * The files to publish this run, for 99zu: [] unless turned on, and [] between
- * hourly rebuilds (the publisher's digests already skip unchanged files; this
- * also skips the calendar reads). Never throws.
+ * Whether this run builds (Max, Dec 15): always when forced (the menu) or at
+ * the end of a calendar sync; otherwise only the first run of the day at or
+ * after PRINT_SCHEDULES_MORNING_HOUR, and not if anything built today. Pure.
+ */
+function printBuildIsDue_(opts, nowDay, nowHour, lastDay) {
+  if (opts.force || opts.afterSync) return true;
+  return nowHour >= PRINT_SCHEDULES_MORNING_HOUR && lastDay !== nowDay;
+}
+
+/**
+ * The files to publish this run, for 99zu: [] unless turned on, and [] unless
+ * a build is due (printBuildIsDue_). The publisher's digests already skip
+ * unchanged files; the gate also skips the calendar reads. Never throws.
  */
 function buildPrintScheduleFilesForPublish_(options) {
   const opts = options || {};
@@ -2048,8 +2065,11 @@ function buildPrintScheduleFilesForPublish_(options) {
     if (!settings.enabled) return [];
     const props = PropertiesService.getScriptProperties();
     const last = Number(props.getProperty(PRINT_SCHEDULES_BUILT_PROP_KEY) || 0);
-    if (!opts.force && Date.now() - last < PRINT_SCHEDULES_REBUILD_MS) return [];
-    const today = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
+    const now = new Date();
+    const today = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+    const hour = Number(Utilities.formatDate(now, TIMEZONE, 'H'));
+    const lastDay = last > 0 ? Utilities.formatDate(new Date(last), TIMEZONE, 'yyyy-MM-dd') : '';
+    if (!printBuildIsDue_(opts, today, hour, lastDay)) return [];
     const t = printParseDay_(today);
     const from = printAddDays_(printDayKey_(t.y, t.m, 1), -7);
     const to = printDayKey_(t.m >= 11 ? t.y + 1 : t.y, ((t.m + 1) % 12) + 1, 8);
@@ -2128,7 +2148,7 @@ function setUpPrintSchedules() {
     return answer.getSelectedButton() === ui.Button.OK ? String(answer.getResponseText() || '').trim() : null;
   };
   const onOff = ask(1, `${describePrintSchedulesStatus_()}\n\nType ON to build and publish the monthly calendars and weekly flyers ` +
-    'every hour, OFF to stop, or leave blank to keep it as it is.');
+    'after each calendar sync and each morning, OFF to stop, or leave blank to keep it as it is.');
   if (onOff === null) return;
   const links = ask(2, 'Optional: new QR links, one per line, as\n  links https://…\n  donate https://…\n  flyer https://… Label\n' +
     'Use - in place of a link to remove that code. Leave blank to keep them.');
@@ -2157,7 +2177,7 @@ function setUpPrintSchedules() {
   ui.alert(title, done.message, ui.ButtonSet.OK);
   if (done.ok && input.enabled === true && readPublicPagesSettings_()) {
     const result = publishPublicPagesToGitHub_(buildScheduleSnapshot_(), { printForce: true });
-    ui.alert(title, result && result.ok ? 'Published.' : `Not published yet (${(result && (result.reason || (result.failed[0] || {}).error)) || 'unknown'}). It will try again within the hour.`, ui.ButtonSet.OK);
+    ui.alert(title, result && result.ok ? 'Published.' : `Not published yet (${(result && (result.reason || (result.failed[0] || {}).error)) || 'unknown'}). It will try again after the next calendar sync or tomorrow morning, or use Rebuild Printed Schedules Now.`, ui.ButtonSet.OK);
   }
 }
 
@@ -2184,6 +2204,28 @@ function toggleSingleCalendarMode() {
   const s = readPrintSchedulesSettings_();
   if (done.ok && s.enabled && readPublicPagesSettings_()) {
     const result = publishPublicPagesToGitHub_(buildScheduleSnapshot_(), { printForce: true });
-    ui.alert(title, result && result.ok ? 'Published.' : 'Not published yet. It will try again within the hour.', ui.ButtonSet.OK);
+    ui.alert(title, result && result.ok ? 'Published.' : 'Not published yet. Use Rebuild Printed Schedules Now to try again.', ui.ButtonSet.OK);
   }
+}
+
+/**
+ * Admin ▸ Sign-In & Door ▸ Rebuild Printed Schedules Now (Max, Dec 15): for a
+ * calendar edit that shouldn't wait for the next sync or the morning build.
+ */
+function rebuildPrintSchedulesNow() {
+  if (!requireAuthorizedAdmin('Rebuild Printed Schedules Now')) return;
+  const ui = SpreadsheetApp.getUi();
+  const title = 'Rebuild printed schedules';
+  if (!readPrintSchedulesSettings_().enabled) {
+    ui.alert(title, 'Printed schedules are OFF. Turn them on in Printed Schedules on GitHub Pages\u2026 first.', ui.ButtonSet.OK);
+    return;
+  }
+  if (!readPublicPagesSettings_()) {
+    ui.alert(title, 'Set up Public Pages on GitHub Pages first.', ui.ButtonSet.OK);
+    return;
+  }
+  const result = publishPublicPagesToGitHub_(buildScheduleSnapshot_(), { printForce: true });
+  ui.alert(title, result && result.ok
+    ? `Rebuilt from the calendars. ${result.pushed.length} changed file(s) pushed; the pictures follow in a few minutes.`
+    : `Not published (${(result && (result.reason || (result.failed[0] || {}).error)) || 'unknown'}).`, ui.ButtonSet.OK);
 }

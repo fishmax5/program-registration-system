@@ -111,9 +111,14 @@ minutes after a change.
 ## Turning the schedules on
 
 In the sheet: Sign-In & Door → Printed Schedules on GitHub Pages… The public
-pages publisher has to be set up first. The schedules rebuild at most once an
-hour, with the 10-minute public pages run, and only files that changed are
-pushed.
+pages publisher has to be set up first. The schedules rebuild:
+
+- right after each calendar sync from the sheet (the daily 5 AM sync included);
+- once each morning from 6 AM, if nothing has built yet that day;
+- whenever someone picks Sign-In & Door → Rebuild Printed Schedules Now.
+
+Only files that changed are pushed, and the picture Action runs after each
+push.
 
 ## Previews on your own machine
 

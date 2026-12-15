@@ -479,6 +479,7 @@ function buildCoordinatorMenu_(ui, title, role) {
       .addItem('\ud83d\uddd3\ufe0f Printed Schedules on GitHub Pages\u2026', menuFn_('setUpPrintSchedules'))
       // One calendar for both sites, with site labels (99zzs). Off by default.
       .addItem('Single Calendar Mode (on/off)\u2026', menuFn_('toggleSingleCalendarMode'))
+      .addItem('Rebuild Printed Schedules Now', menuFn_('rebuildPrintSchedulesNow'))
       // The check-in page queues its marks and a trigger writes them; this is
       // the "write them NOW" for somebody standing over the tab wondering
       // where this morning's ticks are. See flushCheckInQueue().
