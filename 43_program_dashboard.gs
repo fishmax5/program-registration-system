@@ -54,6 +54,10 @@ function renderProgramDashboard(force, options) {
     if (d) row[map['Event_Date']] = d;
   });
 
+  // A Clean_Title moved or typed over by hand is put back from the row's own
+  // Event_ID before anything reads it, so this render writes it right (99zzs).
+  describeRestoredSessionTitles_(restoreSessionTitlesFromEventIds_(sessionRows, map)).forEach(line => log(line));
+
   if (triageResult.affectedFormIds.size > 0) {
     refreshFormDateListsForForms(sessionRows, map, triageResult.affectedFormIds);
   }
