@@ -388,7 +388,51 @@ check('website links, Canva footer and shared fonts (Max, Dec 15)', () => {
   // The phone header: the day at 96px in Archivo Black, the site line spaced between rules.
   const slide = built.files.find(f => /^phone-ashbridge-2026-12-02\.svg$/.test(f.name)).content;
   assert.ok(/font-size="96" font-family="'Archivo Black'/.test(slide) || /font-size="9\d(\.\d+)?" font-family="'Archivo Black'/.test(slide));
-  assert.ok(/<line x1="150"[^>]*y1="72"/.test(slide) && /letter-spacing="3\.6"[^>]*>NEW HORIZONS · ASHBRIDGE<\/text>/.test(slide));
+  assert.ok(/letter-spacing="3\.36"[^>]*>NEW HORIZONS · ASHBRIDGE<\/text>/.test(slide), 'spaced site line');
+  // Max, Dec 15 (2): a bigger date line, no rules outside the arch, no footer panel, "Closures".
+  assert.ok(/font-size="64"[^>]*>December /.test(slide), '64px date');
+  assert.ok(!/<line x1="150"/.test(slide), 'no rules');
+  assert.ok(!/<rect x="30" y="745"/.test(month), 'footer on the page background');
+  const closedEv = ev.concat([allDay('Ashbridge', '2026-12-09', '2026-12-10', 'Closed - Parking Lot Work')]);
+  const cover = P.printBuildScheduleFiles_(closedEv, '2026-12-13', {}).files.find(f => f.name === 'phone-ashbridge-2026-12-01.svg').content;
+  assert.ok(cover.includes('>Closures</text>') && !cover.includes('Center closed'));
+});
+check('single calendar mode: both sites on one calendar, labelled (Max, Dec 15)', () => {
+  const ev = [
+    at('Ashbridge', '2026-12-14', '10:00', '11:00', 'Bingocise'),
+    at('Narberth', '2026-12-15', '13:00', '14:00', 'Book Club'),
+    at('Narberth', '2026-12-16', '10:30', '11:30', 'Creative Writing'),
+    at('Zoom', '2026-12-16', '10:30', '11:30', 'Creative Writing'),
+    at('Zoom', '2026-12-17', '12:00', '13:00', 'Guided Meditation'),
+    allDay('Narberth', '2026-12-18', '2026-12-19', 'Narberth Closed - Floor Repair')
+  ];
+  const built = P.printBuildScheduleFiles_(ev, '2026-12-13', { singleCalendar: 'Ashbridge' });
+  const names = built.files.map(f => f.name);
+  const file = n => built.files.find(f => f.name === n);
+  assert.ok(!names.some(n => /^monthly-narberth-2026|^phone-narberth|^weekly-narberth/.test(n)), 'no separate Narberth files');
+  assert.strictEqual(built.manifest.single, 'Ashbridge');
+  const month = file('monthly-ashbridge-2026-12.svg').content;
+  const words = month.replace(/<\/text>/g, ' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+  assert.ok(words.includes('Book Club @ Narberth'), 'labelled');
+  assert.ok(words.includes('Bingocise') && !words.includes('Bingocise @'), 'host lines unlabelled');
+  // A hybrid Narberth program is one line, not a Zoom line plus a Narberth line.
+  assert.strictEqual((words.match(/Creative Writing/g) || []).length, 1, 'hybrid once');
+  assert.ok(/Creative Writing \(H\) @ Narberth/.test(words), 'hybrid labelled');
+  assert.ok(words.includes('Guided Meditation (Z)') && !words.includes('Guided Meditation (Z) @'), 'Zoom unlabelled');
+  assert.ok(/Narberth Closed/.test(words), 'other site closure as a red line');
+  // The website's Narberth link shows the shared calendar.
+  assert.strictEqual(file('monthly-narberth-this-month.svg').content, file('monthly-ashbridge-this-month.svg').content);
+  // Phone slides and the weekly flyer label it too.
+  const phone = built.files.filter(f => /^phone-ashbridge-2026-12/.test(f.name)).map(f => f.content).join('');
+  assert.ok(phone.includes('>At Narberth</text>') && phone.includes('>At Narberth, in person + Zoom</text>'));
+  assert.ok(phone.includes('Friday, December 18: Narberth only (Floor Repair)'));
+  assert.ok(file('weekly-ashbridge-2026-12-14.svg').content.includes('Book Club @ Narberth'));
+  // Off by default; a bad name never saves.
+  assert.strictEqual(P.readPrintSchedulesSettings_().singleCalendar, '');
+  assert.strictEqual(P.savePrintSchedulesSettings_({ singleCalendar: 'Elsewhere' }).ok, false);
+  assert.strictEqual(P.savePrintSchedulesSettings_({ singleCalendar: 'Ashbridge' }).ok, true);
+  assert.strictEqual(P.readPrintSchedulesSettings_().singleCalendar, 'Ashbridge');
+  P.savePrintSchedulesSettings_({ singleCalendar: '' });
 });
 check('flyer weeks: this week on a weekday, next week on a weekend', () => {
   assert.deepStrictEqual(Array.from(P.printFlyerWeeks_('2026-12-16')), ['2026-12-14', '2026-12-21']);
