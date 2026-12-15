@@ -70,32 +70,49 @@ example `"overlay": {"textOpacity": 0.92, "panel": "#ffffff 0.7",
 "highlights": {"closed": "#ff2828 0.3", "everyWeek": "none"}}`. The keys are
 in `PRINT_OVERLAY_DEFAULTS`.
 
-## Ready to post
+## The gallery, set up for posting week by week
 
-The gallery (`print/index.html`) opens with a row of big buttons, one per
-picture: this week's and next week's flyers and the monthly calendars. Tapping
-one saves the PNG under a plain name such as
-`NHSC Ashbridge Week of December 14 – 18 2026.png`. The weekly flyer PNG is
-exactly 1080 × 1350, Instagram's portrait size. The buttons show once the
-Action has made the PNGs.
+The gallery (`print/index.html`) shows the rendered pictures (PNG), not the
+SVGs, because a browser draws an SVG without the build's fonts. It has four
+parts, in this order:
+
+1. **This week** and **Next week**: for each site, the phone slides as a strip
+   of pictures and a **Save all N slides** button, then the weekly flyer with
+   **For Instagram (PNG)** and **To print (letter PDF)**. On a phone, Save all
+   opens the share sheet (Save Images puts the slides in Photos, in order);
+   on a computer it downloads one zip. Each picture also saves on its own
+   under a plain name, such as `NHSC Ashbridge week of Dec 14 - 01.png`.
+2. **Monthly calendars**: picture, PDF and the compact versions.
+3. **Links that never change**: a Copy link button for each fixed address
+   (below), and the **For the website** code.
+4. **More formats, for designers**: the SVGs and the see-through overlays.
+
+Buttons show once the Action has made the files.
 
 ## Phone slides, large print
 
-For each site and month the builder also makes a set of phone slides
-(`phone-{site}-{YYYY-MM}-NN.svg`, 1080 × 1350, PNG at exactly that size) for
-people who read the calendar on a phone:
+For each site, the builder makes a set of phone slides for this week and one
+for next week (`phone-{site}-{monday}-NN.svg`, 1080 × 1350, PNG at exactly
+that size) for people who read the calendar on a phone:
 
-- Slide 1 is the month at a glance: closed days, weekend and evening events,
-  and cancellations grouped by program.
-- Then each weekday, with the light days of one week sharing a slide and a
-  day too long for one slide split in two. Weeks never mix.
+- Slide 1 is the week at a glance ("WEEK OF DEC 14"): closed days, weekend
+  and evening events, and cancellations grouped by program with their days.
+- Then each weekday, with light days sharing a slide and a day too long for
+  one slide split in two.
 - Program text is 34 px, solid dark on a plain light panel, with times on the
   left. Tags are in plain words ("open to all", "On Zoom", "In person + Zoom",
   "Glee Club is cancelled"), and evening times say PM.
 - Every slide has the website, the phone number and "N of M".
 
-The gallery lists each set under "Phone slides, large print", in order. A post
-holds at most 20 pictures, so a longer month is shown as two posts.
+A post holds at most 20 pictures; a longer week is noted in `manifest.tight`.
+The Action also packs each set into a zip (`phone-{site}-{monday}.zip`, and
+the fixed `phone-{site}-this-week.zip` / `-next-week.zip`), from the list in
+`print.json` (`zips`).
+
+## Weekly flyer
+
+The weekly flyer shades every other day lightly (`highlights.dayBand`,
+`#1c4a44 0.1` by default) so the days are easy to tell apart.
 
 ## For the website: links that never change
 
@@ -105,7 +122,13 @@ month, so a picture on the website that points at
 `print/monthly-ashbridge-this-month.png` always shows the newest calendar, and
 moves on to the new month by itself. The gallery's **For the website** section
 shows the full address and a **Copy website code** button; paste that code once
-into a Squarespace Code block. GitHub Pages may keep an old copy for up to ten
+into a Squarespace Code block.
+
+The weekly flyer and phone slides have fixed addresses too, for sharing or
+linking: `weekly-{site}-this-week.png` and `-next-week.png` (and `-letter.pdf`),
+and `phone-{site}-this-week.zip` and `-next-week.zip`. They move on every
+Monday by themselves. The gallery's **Links that never change** table copies
+any of them. GitHub Pages may keep an old copy for up to ten
 minutes after a change.
 
 ## Turning the schedules on

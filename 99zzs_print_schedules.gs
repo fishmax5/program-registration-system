@@ -112,7 +112,7 @@ const PRINT_OVERLAY_DEFAULTS = {
     cancelled: 'none',            // a day with a "No X" line
     everyWeek: '#f2c94c 0.32',    // the compact layout's every-week row
     alsoThisMonth: '#f2c94c 0.4', // the weekend strip
-    dayBand: '#ffffff 0.3',       // every other day on the weekly flyer
+    dayBand: '#1c4a44 0.1',       // every other day on the weekly flyer (Max, Dec 15: day striping)
     offMonth: 'none'              // squares before the 1st and after the last day
   }
 };
@@ -1415,7 +1415,7 @@ function printWeeklySvg_(plan, monday, site, settings) {
 }
 
 // ----------------------------------------------------------------------------
-// Phone slides for seniors — 1080 × 1350 portrait, one month as a set to swipe
+// Phone slides for seniors — 1080 × 1350 portrait, one week as a set to swipe
 // (Max, Dec 13). Large solid text on a plain panel, plain words, and the
 // website and phone number on every slide, so each slide stands alone.
 // ----------------------------------------------------------------------------
@@ -1509,14 +1509,13 @@ function printPhoneDayBlocks_(plan, day) {
   return blocks;
 }
 
-/** Packs a month's days into slides, never mixing weeks. */
-function printPhoneDaySlides_(plan, y, m) {
+/** Packs the given days into slides, never mixing weeks. */
+function printPhoneDaySlides_(plan, dayKeys) {
   const S = PRINT_PHONE_SLIDES;
   const room = S.bottom - S.top;
   const slides = [];
   let cur = null, week = '';
-  for (let d = 1; d <= printDaysInMonth_(y, m); d++) {
-    const day = printDayKey_(y, m, d);
+  for (const day of dayKeys) {
     const wd = printWeekday_(day);
     if (wd === 0 || wd === 6) continue;
     printPhoneDayBlocks_(plan, day).forEach(block => {
@@ -1620,10 +1619,9 @@ function printPhoneSlideTitles_(slide) {
   return [`${wd(days[0])} TO ${wd(days[days.length - 1])}`, `${month} ${a.d} to ${z.d}`];
 }
 
-/** The cover: closed days, weekend and evening events, and cancellations. */
-function printPhoneCoverBody_(plan, y, m, site) {
+/** The cover for first..last: closed days, weekend and evening events, and cancellations. */
+function printPhoneCoverBody_(plan, first, last, site) {
   const S = PRINT_PHONE_SLIDES, C = S.colors[site];
-  const first = printDayKey_(y, m, 1), last = printDayKey_(y, m, printDaysInMonth_(y, m));
   const inMonth = k => k >= first && k <= last;
   const reason = printPhoneClosedReason_;
   const sections = [];
@@ -1666,18 +1664,17 @@ function printPhoneCoverBody_(plan, y, m, site) {
     sections.push({ head: 'Special events', lines });
   }
 
-  // One line per program: "Glee Club: Dec 10 and 17".
+  // One line per program: "Glee Club: Thursday, Dec 17".
   const byProgram = {}, order = [];
   Object.keys(plan.days).filter(inMonth).sort().forEach(day => plan.days[day].forEach(it => {
     if (!it.red || it.closure) return;
     const name = printPhoneTitle_(it).replace(/ is cancelled$/, '') + (it.at ? ` at ${it.at}` : '');
     if (!byProgram[name]) { byProgram[name] = []; order.push(name); }
-    byProgram[name].push(printParseDay_(day).d);
+    byProgram[name].push(printPhoneDayName_(day));
   }));
-  const mon = PRINT_MONTHS[m - 1].slice(0, 3);
-  const dayList = ds => ds.length === 1 ? `${ds[0]}` : `${ds.slice(0, -1).join(', ')} and ${ds[ds.length - 1]}`;
+  const dayList = ds => ds.length === 1 ? ds[0] : `${ds.slice(0, -1).join(', ')} and ${ds[ds.length - 1]}`;
   if (order.length) {
-    sections.push({ head: 'Cancelled', lines: order.map(n => ({ text: `${n}: ${mon} ${dayList(byProgram[n])}`, fill: S.red })) });
+    sections.push({ head: 'Cancelled', lines: order.map(n => ({ text: `${n}: ${dayList(byProgram[n])}`, fill: S.red })) });
   }
 
   if (!sections.length) sections.push({ head: 'All programs as usual', lines: [] });
@@ -1712,25 +1709,29 @@ function printPhoneCoverBody_(plan, y, m, site) {
 }
 
 /**
- * Pure: a month's phone slides for one site, [{ svg }], cover first.
+ * Pure: one week's phone slides for one site, [svg], cover first (Max, Dec 15:
+ * "plan is to post slides week by week"). The cover covers Monday to Sunday,
+ * so a weekend event shows; the day slides are Monday to Friday.
  * notes lists anything staff should look at (too many slides for one post).
  */
-function printPhoneSlides_(plan, y, m, site) {
+function printPhoneWeekSlides_(plan, monday, site) {
   const S = PRINT_PHONE_SLIDES;
-  const days = printPhoneDaySlides_(plan, y, m);
+  const weekdays = [0, 1, 2, 3, 4].map(i => printAddDays_(monday, i));
+  const days = printPhoneDaySlides_(plan, weekdays);
   const total = days.length + 1;
-  const name = `New Horizons ${site} — ${PRINT_MONTHS[m - 1]} ${y}`;
+  const a = printParseDay_(monday);
+  const name = `New Horizons ${site} — ${printWeekRangeText_(monday)}`;
   const slides = [];
   slides.push(printSvgDocument_(S.W, S.H, `${name}, phone slide 1 of ${total}`,
-    printPhoneFrame_(site, `${PRINT_MONTHS[m - 1].toUpperCase()} ${y}`, 'What to know this month', 1, total) +
-    printPhoneCoverBody_(plan, y, m, site)));
+    printPhoneFrame_(site, `WEEK OF ${PRINT_MONTHS[a.m - 1].slice(0, 3).toUpperCase()} ${a.d}`, 'What to know this week', 1, total) +
+    printPhoneCoverBody_(plan, monday, printAddDays_(monday, 6), site)));
   days.forEach((slide, i) => {
     const [t1, t2] = printPhoneSlideTitles_(slide);
     slides.push(printSvgDocument_(S.W, S.H, `${name}, phone slide ${i + 2} of ${total}`,
       printPhoneFrame_(site, t1, t2, i + 2, total) + printPhoneDaySlideBody_(site, slide)));
   });
   const notes = total > S.maxPerPost
-    ? [{ day: printDayKey_(y, m, 1), why: `${total} phone slides, more than one post holds (${S.maxPerPost}); the page splits them into posts` }]
+    ? [{ day: monday, why: `${total} phone slides, more than one post holds (${S.maxPerPost}); the page splits them into posts` }]
     : [];
   return { slides, notes };
 }
@@ -1770,6 +1771,14 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
     closures: [], held: [], checks: [], dropped: [], tight: [], links: {}, single,
     backgrounds: Object.assign({}, settings.backgrounds || {})
   };
+  const weekEntry = monday => {
+    let entry = manifest.weeks.filter(e => e.monday === monday)[0];
+    if (!entry) {
+      entry = { monday, label: printWeekRangeText_(monday), sites: {} };
+      manifest.weeks.push(entry);
+    }
+    return entry;
+  };
   const seen = {};
   const once = (list, entry) => {
     const k = JSON.stringify(entry);
@@ -1802,11 +1811,17 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
         entry.sites[site][layout + 'Overlay'] = overlayName;
         built.notes.forEach(n => once(manifest.tight, { day: n.day, site, layout, why: n.why }));
       });
-      const phone = printPhoneSlides_(phonePlan, y, m, site);
-      entry.sites[site].phone = phone.slides.map((svg, i) => {
-        const name = `phone-${PRINT_SITE_INFO[site].slug}-${monthKey}-${('0' + (i + 1)).slice(-2)}.svg`;
-        files.push({ name, content: svg, kind: 'phone' });
-        return name;
+    });
+    // Phone slides, one set per week (Max, Dec 15), for this week and next.
+    weeks.forEach(monday => {
+      const entry = weekEntry(monday);
+      const phone = printPhoneWeekSlides_(phonePlan, monday, site);
+      entry.sites[site] = Object.assign(entry.sites[site] || {}, {
+        phone: phone.slides.map((svg, i) => {
+          const name = `phone-${PRINT_SITE_INFO[site].slug}-${monday}-${('0' + (i + 1)).slice(-2)}.svg`;
+          files.push({ name, content: svg, kind: 'phone' });
+          return name;
+        })
       });
       phone.notes.forEach(n => once(manifest.tight, { day: n.day, site, layout: 'phone', why: n.why }));
     });
@@ -1838,22 +1853,48 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
   weeklySites.forEach(site => {
     const plan = planFor(site, 'weekly');
     weeks.forEach(monday => {
-      let entry = manifest.weeks.filter(e => e.monday === monday)[0];
-      if (!entry) {
-        entry = { monday, label: printWeekRangeText_(monday), sites: {} };
-        manifest.weeks.push(entry);
-      }
+      const entry = weekEntry(monday);
       const base = `weekly-${PRINT_SITE_INFO[site].slug}-${monday}`;
       const built = printWeeklySvg_(plan, monday, site, settings);
       files.push({ name: `${base}.svg`, content: built.svg, kind: 'weekly' });
       files.push({ name: `${base}-letter.svg`, content: built.letter, kind: 'weekly' });
       files.push({ name: `${base}-overlay.svg`, content: built.overlay, kind: 'overlay' });
       files.push({ name: `${base}-letter-overlay.svg`, content: built.letterOverlay, kind: 'overlay' });
-      entry.sites[site] = {
+      entry.sites[site] = Object.assign(entry.sites[site] || {}, {
         square: `${base}.svg`, letter: `${base}-letter.svg`,
         squareOverlay: `${base}-overlay.svg`, letterOverlay: `${base}-letter-overlay.svg`
-      };
+      });
       built.notes.forEach(n => once(manifest.tight, { day: n.day, site, layout: 'weekly', why: n.why }));
+    });
+  });
+
+  // Links that never change for the weeks too (Max, Dec 15: "stable links for
+  // downloading"): this week's and next week's flyer under fixed names, and each
+  // week's phone slides as one zip, dated and fixed. The zips are made by the
+  // picture Action (render_print.py), from manifest.zips, once the PNGs exist.
+  manifest.zips = [];
+  [['thisWeek', 'this-week', weeks[0]], ['nextWeek', 'next-week', weeks[1]]].forEach(([key, tag, monday]) => {
+    const entry = weekEntry(monday);
+    Object.keys(entry.sites).forEach(site => {
+      const s = entry.sites[site], slug = PRINT_SITE_INFO[site].slug;
+      const link = { label: entry.label, monday };
+      if (s.square) {
+        link.flyer = `weekly-${slug}-${tag}.svg`;
+        link.letter = `weekly-${slug}-${tag}-letter.svg`;
+        files.push({ name: link.flyer, content: files.filter(f => f.name === s.square)[0].content, kind: 'weekly' });
+        files.push({ name: link.letter, content: files.filter(f => f.name === s.letter)[0].content, kind: 'weekly' });
+      }
+      if (s.phone && s.phone.length) {
+        const a = printParseDay_(monday);
+        const inside = s.phone.map((svg, i) => [svg.replace(/\.svg$/, '.png'),
+          `NHSC ${site} week of ${PRINT_MONTHS[a.m - 1].slice(0, 3)} ${a.d} - ${('0' + (i + 1)).slice(-2)}.png`]);
+        s.phoneZip = `phone-${slug}-${monday}.zip`;
+        link.phoneZip = `phone-${slug}-${tag}.zip`;
+        if (!manifest.zips.some(z => z.name === s.phoneZip)) manifest.zips.push({ name: s.phoneZip, files: inside });
+        manifest.zips.push({ name: link.phoneZip, files: inside });
+      }
+      manifest.links[site] = manifest.links[site] || {};
+      manifest.links[site][key] = link;
     });
   });
 
@@ -1862,133 +1903,223 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
   return { files, manifest };
 }
 
-/** The page staff print from. Static; it reads print.json only for the time and notes. */
+/**
+ * The page staff print and post from (Max, Dec 15: "imagine you are the user.
+ * optimize the site for easy downloading"). Static; it reads print.json only
+ * for the time and the notes. Pictures are shown as the rendered PNGs, which
+ * carry the real fonts (a browser drawing the SVG falls back to its own), with
+ * the SVG as a stand-in until the picture Action has run.
+ */
 function printGalleryHtml_(manifest) {
-  const card = (label, svg, w, h, overlay) => {
-    const base = svg.replace(/\.svg$/, '');
-    const layer = overlay ? `<a href="${printEsc_(overlay)}" download title="Text, grid and labels only, see-through">Overlay</a>` : '';
-    return `<figure><a href="${printEsc_(svg)}" target="_blank" rel="noopener"><img src="${printEsc_(svg)}" alt="${printEsc_(label)}" width="${w}" height="${h}" loading="lazy"></a>` +
-      `<figcaption>${printEsc_(label)}<span class="dl"><a href="${printEsc_(svg)}" download>SVG</a>${layer}` +
-      `<a class="opt" data-src="${printEsc_(base)}.pdf" href="${printEsc_(base)}.pdf" download hidden>PDF</a>` +
-      `<a class="opt" data-src="${printEsc_(base)}.png" href="${printEsc_(base)}.png" download hidden>PNG</a></span></figcaption></figure>`;
-  };
-  // "Ready to post": one big button per picture, saved under a plain name
-  // (site, week or month) so it is easy to find in the phone's photos.
-  const post = [];
-  const postButton = (label, svg, fileLabel) => {
-    const png = svg.replace(/\.svg$/, '.png');
-    return `<a class="post opt" data-src="${printEsc_(png)}" href="${printEsc_(png)}" download="${printEsc_(fileLabel)}.png" hidden>` +
-      `<img src="${printEsc_(svg)}" alt="" loading="lazy"><span>${printEsc_(label)}</span></a>`;
-  };
-  manifest.weeks.forEach(entry => Object.keys(entry.sites).forEach(site => {
-    post.push(postButton(`${site} · ${entry.label}`, entry.sites[site].square,
-      `NHSC ${site} ${entry.label.replace(/,/g, '')}`));
-  }));
-  manifest.months.forEach(entry => Object.keys(entry.sites).forEach(site => {
-    post.push(postButton(`${site} · ${entry.label} calendar`, entry.sites[site].full, `NHSC ${site} ${entry.label} calendar`));
-  }));
+  const e = printEsc_;
+  const png = svg => svg.replace(/\.svg$/, '.png');
+  const pdf = svg => svg.replace(/\.svg$/, '.pdf');
+  const img = (svg, alt, cls) => `<img${cls ? ` class="${cls}"` : ''} src="${e(png(svg))}" data-svg="${e(svg)}" alt="${e(alt)}" loading="lazy">`;
+  // A download button, shown once its file exists (the Action makes PNG, PDF and zip files).
+  const btn = (href, label, saveAs, cls) =>
+    `<a class="btn opt${cls ? ` ${cls}` : ''}" data-src="${e(href)}" href="${e(href)}" download${saveAs ? `="${e(saveAs)}"` : ''} hidden>${e(label)}</a>`;
+  const copy = (href, label) => `<button type="button" class="copy" data-href="${e(href)}">${e(label || 'Copy link')}</button>`;
   const sections = [];
-  const phoneSets = [];
+  const nav = [];
+
+  // 1. This week and next week: phone slides as one set, and the weekly flyer.
+  manifest.weeks.forEach((entry, w) => {
+    const when = w === 0 ? 'This week' : w === 1 ? 'Next week' : entry.label;
+    const id = `week${w + 1}`;
+    nav.push(`<a href="#${id}">${e(when)}</a>`);
+    const blocks = [];
+    Object.keys(entry.sites).forEach(site => {
+      const s = entry.sites[site];
+      const parts = [];
+      if (s.phone && s.phone.length) {
+        const a = printParseDay_(entry.monday);
+        const named = s.phone.map((svg, i) => [png(svg),
+          `NHSC ${site} week of ${PRINT_MONTHS[a.m - 1].slice(0, 3)} ${a.d} - ${('0' + (i + 1)).slice(-2)}.png`]);
+        const per = PRINT_PHONE_SLIDES.maxPerPost;
+        const thumbs = s.phone.map((svg, i) =>
+          `<a class="slide" href="${e(png(svg))}" download="${e(named[i][1])}" title="Save slide ${i + 1}">${img(svg, `Slide ${i + 1}`)}<span>${i + 1}</span></a>`);
+        parts.push(`<div class="set"><h4>Phone slides, large print <span class="meta">${s.phone.length} slides, cover first</span></h4>` +
+          `<button type="button" class="saveall opt" data-src="${e(named[0][0])}" data-files="${e(JSON.stringify(named))}"` +
+          `${s.phoneZip ? ` data-zip="${e(s.phoneZip)}"` : ''} hidden>Save all ${s.phone.length} slides</button>` +
+          `<p class="meta">On a phone, choose <b>Save Images</b> and they go to Photos in order, ready to post together${s.phone.length > per ? ` (a post holds ${per})` : ''}. ` +
+          'On a computer they download as one zip file. Tap one slide to save just that one.</p>' +
+          `<div class="strip">${thumbs.join('')}</div></div>`);
+      }
+      if (s.square) {
+        const label = `NHSC ${site} ${entry.label.replace(/,/g, '')}`;
+        parts.push(`<div class="flyer"><h4>Weekly flyer</h4><a href="${e(png(s.square))}" target="_blank" rel="noopener">${img(s.square, `${site} ${entry.label}`, 'tall')}</a>` +
+          `<div class="btns">${btn(png(s.square), 'For Instagram (PNG)', `${label}.png`, 'main')}` +
+          `${btn(pdf(s.letter), 'To print (letter PDF)', `${label} letter.pdf`)}</div></div>`);
+      }
+      if (parts.length) blocks.push(`<div class="site"><h3>${e(site)}</h3><div class="row">${parts.join('')}</div></div>`);
+    });
+    sections.push(`<section id="${id}"><h2>${e(when)} <span class="meta">${e(entry.label)}</span></h2>${blocks.join('')}</section>`);
+  });
+
+  // 2. The monthly calendars.
+  nav.push('<a href="#months">Monthly calendars</a>');
+  const months = [];
   manifest.months.forEach(entry => Object.keys(entry.sites).forEach(site => {
-    const slides = entry.sites[site].phone || [];
-    if (!slides.length) return;
-    const buttons = slides.map((svg, i) => postButton(`${i + 1} of ${slides.length}`, svg,
-      `NHSC ${site} ${entry.label} phone ${('0' + (i + 1)).slice(-2)}`));
-    // A post holds at most PRINT_PHONE_SLIDES.maxPerPost pictures.
-    const per = PRINT_PHONE_SLIDES.maxPerPost;
-    for (let i = 0; i < buttons.length; i += per) {
-      const part = buttons.length > per ? ` · post ${i / per + 1} of ${Math.ceil(buttons.length / per)}` : '';
-      phoneSets.push(`<h3>${printEsc_(site)} · ${printEsc_(entry.label)}${part}</h3><div class="posts">${buttons.slice(i, i + per).join('')}</div>`);
-    }
+    const s = entry.sites[site];
+    const label = `NHSC ${site} ${entry.label} calendar`;
+    months.push(`<div class="month"><h4>${e(site)} · ${e(entry.label)}</h4><a href="${e(png(s.full))}" target="_blank" rel="noopener">${img(s.full, `${site} ${entry.label}`, 'wide')}</a>` +
+      `<div class="btns">${btn(png(s.full), 'Picture (PNG)', `${label}.png`, 'main')}${btn(pdf(s.full), 'To print (PDF)', `${label}.pdf`)}` +
+      `${btn(png(s.compact), 'Compact picture', `${label} compact.png`)}${btn(pdf(s.compact), 'Compact PDF', `${label} compact.pdf`)}</div></div>`);
   }));
-  const linkRows = [];
+  sections.push(`<section id="months"><h2>Monthly calendars</h2><div class="row">${months.join('')}</div></section>`);
+
+  // 3. Links that never change: the same address always gives the newest file.
+  nav.push('<a href="#links">Links that never change</a>');
+  const rows = [];
+  const linkRow = (what, now, items) => rows.push(`<tr><th>${e(what)}<span class="meta">now ${e(now)}</span></th><td>${items.join('')}</td></tr>`);
+  Object.keys(manifest.links || {}).forEach(site => {
+    const l = manifest.links[site];
+    [['thisWeek', 'this week'], ['nextWeek', 'next week']].forEach(([key, when]) => {
+      const k = l[key];
+      if (!k) return;
+      const items = [];
+      if (k.phoneZip) items.push(copy(k.phoneZip, 'Phone slides (zip)'));
+      if (k.flyer) items.push(copy(png(k.flyer), 'Flyer picture'), copy(pdf(k.flyer), 'Flyer PDF'), copy(pdf(k.letter), 'Letter PDF'));
+      if (items.length) linkRow(`${site}, ${when}`, k.label, items);
+    });
+    [['thisMonth', 'this month'], ['nextMonth', 'next month']].forEach(([key, when]) => {
+      const k = l[key];
+      if (!k) return;
+      linkRow(`${site} calendar, ${when}`, k.label, [copy(png(k.file), 'Picture'), copy(pdf(k.file), 'PDF')]);
+    });
+  });
+  const embeds = [];
   Object.keys(manifest.links || {}).forEach(site => {
     const l = manifest.links[site];
     ['thisMonth', 'nextMonth'].forEach(key => {
-      if (!l[key]) return;
+      if (!l[key] || !l[key].file) return;
       const base = l[key].file.replace(/\.svg$/, '');
       const what = key === 'thisMonth' ? 'This month' : 'Next month';
-      linkRows.push(`<div class="link"><strong>${printEsc_(site)} · ${what}</strong> <span class="meta">(now ${printEsc_(l[key].label)})</span>` +
-        `<code class="abs" data-png="${printEsc_(base)}.png" data-pdf="${printEsc_(base)}.pdf" data-alt="New Horizons ${printEsc_(site)} calendar"></code>` +
-        `<button type="button" class="copy">Copy website code</button></div>`);
+      embeds.push(`<div class="link"><strong>${e(site)} · ${what}</strong> <span class="meta">(now ${e(l[key].label)})</span>` +
+        `<code class="abs" data-png="${e(base)}.png" data-pdf="${e(base)}.pdf" data-alt="New Horizons ${e(site)} calendar"></code>` +
+        `<button type="button" class="copycode">Copy website code</button></div>`);
     });
   });
-  if (linkRows.length) {
-    sections.push('<h2>For the website</h2><p class="meta">These addresses never change; the picture behind them updates by itself when the calendars change. ' +
-      'Paste the code into a Squarespace Code block once, and the page always shows the newest calendar (tap it for the PDF).</p>' + linkRows.join(''));
-  }
-  if (post.length) {
-    sections.push('<h2>Ready to post</h2><p class="meta" id="postnote">Tap a picture to save it. The pictures appear here a few minutes after the calendars change.</p>' +
-      `<div class="posts">${post.join('')}</div>`);
-  }
-  if (phoneSets.length) {
-    sections.push('<h2>Phone slides, large print</h2><p class="meta">One month per set, cover first: save them in order and post them together so people can swipe.</p>' +
-      phoneSets.join(''));
-  }
-  manifest.months.forEach(entry => {
-    const cards = [];
-    Object.keys(entry.sites).forEach(site => {
-      const s = entry.sites[site];
-      cards.push(card(`${site} — ${entry.label}`, s.full, 330, 255, s.fullOverlay));
-      cards.push(card(`${site} — ${entry.label} (compact)`, s.compact, 330, 255, s.compactOverlay));
-    });
-    sections.push(`<h2>${printEsc_(entry.label)} monthly calendar</h2><div class="grid">${cards.join('')}</div>`);
-  });
-  manifest.weeks.forEach(entry => {
-    const cards = [];
-    Object.keys(entry.sites).forEach(site => {
-      const s = entry.sites[site];
-      cards.push(card(`${site} — ${entry.label} (social, 1080×1350)`, s.square, 264, 330, s.squareOverlay));
-      cards.push(card(`${site} — ${entry.label} (letter)`, s.letter, 255, 330, s.letterOverlay));
-    });
-    sections.push(`<h2>${printEsc_(entry.label)}</h2><div class="grid">${cards.join('')}</div>`);
-  });
+  sections.push('<section id="links"><h2>Links that never change</h2>' +
+    '<p class="meta">Each link always gives the newest file: "this week" moves on by itself on Saturday, "this month" on the 1st. ' +
+    'Copy one into an email, a post or a web page. A PDF opens with its own download button.</p>' +
+    `<table class="links">${rows.join('')}</table>` +
+    (embeds.length ? '<h3>For the website</h3><p class="meta">Paste into a Squarespace Code block once; the page always shows the newest calendar (tap it for the PDF).</p>' + embeds.join('') : '') +
+    '</section>');
+
+  // 4. Everything else, for designers: SVG pages and see-through overlays.
+  const card = (label, svg, overlay) =>
+    `<li>${e(label)}: <a href="${e(svg)}" download>SVG</a>${overlay ? ` <a href="${e(overlay)}" download>Overlay SVG</a> ${btn(png(overlay), 'Overlay PNG')}` : ''}</li>`;
+  const more = [];
+  manifest.months.forEach(entry => Object.keys(entry.sites).forEach(site => {
+    const s = entry.sites[site];
+    more.push(card(`${site} ${entry.label}`, s.full, s.fullOverlay), card(`${site} ${entry.label} compact`, s.compact, s.compactOverlay));
+  }));
+  manifest.weeks.forEach(entry => Object.keys(entry.sites).forEach(site => {
+    const s = entry.sites[site];
+    if (s.square) more.push(card(`${site} ${entry.label} flyer`, s.square, s.squareOverlay), card(`${site} ${entry.label} letter`, s.letter, s.letterOverlay));
+  }));
+  sections.push('<details id="more"><summary>More formats, for designers</summary>' +
+    '<p class="meta">Each page is printed on its background from backgrounds/ (or on white). An overlay is the text, grid and labels alone, see-through, to place on any design.</p>' +
+    `<ul>${more.join('')}</ul></details>`);
+
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
-<title>New Horizons printed schedules</title>
+<title>New Horizons schedules to post and print</title>
 <style>
-body{font-family:Arial,Helvetica,sans-serif;margin:0;padding:24px;background:#f7f2e8;color:#1c3d3b}
-h1{margin:0 0 4px;font-size:26px}h2{font-size:19px;margin:28px 0 10px}h3{font-size:16px;margin:16px 0 8px}
-.meta{color:#4b6461;font-size:14px;margin:0}
-.grid{display:flex;flex-wrap:wrap;gap:18px}
-figure{margin:0;background:#fff;border-radius:10px;padding:10px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
-figure img{display:block;max-width:100%;height:auto;border:1px solid #e2ddd2}
-figcaption{font-size:13px;margin-top:8px;max-width:330px}
-.dl{display:block;margin-top:4px}.dl a{margin-right:12px;color:#1c4a44;font-weight:bold}
-.posts{display:flex;flex-wrap:wrap;gap:14px}
-a.post{display:block;width:160px;background:#1c4a44;color:#fff;text-decoration:none;border-radius:12px;padding:8px;font-size:14px;font-weight:bold}
-a.post img{display:block;width:100%;height:auto;border-radius:6px;background:#fff;margin-bottom:6px}
-a.post span::before{content:"⬇ "}
+body{font-family:Arial,Helvetica,sans-serif;margin:0;padding:20px;background:#f7f2e8;color:#1c3d3b;max-width:1200px}
+h1{margin:0 0 4px;font-size:26px}h2{font-size:22px;margin:30px 0 10px}h3{font-size:18px;margin:16px 0 8px}h4{font-size:16px;margin:0 0 8px}
+.meta{color:#4b6461;font-size:14px;font-weight:normal;margin:0}h2 .meta,h4 .meta{margin-left:6px}
+nav{position:sticky;top:0;background:#f7f2e8;padding:8px 0;z-index:2;display:flex;flex-wrap:wrap;gap:8px}
+nav a{background:#1c4a44;color:#fff;text-decoration:none;border-radius:20px;padding:7px 14px;font-weight:bold;font-size:14px}
+.site,.month{background:#fff;border-radius:12px;padding:14px;margin:12px 0;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.row{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
+.set{flex:1 1 420px;min-width:0}.flyer{flex:0 0 260px}
+.strip{display:flex;gap:8px;overflow-x:auto;padding:6px 0 4px}
+.slide{position:relative;flex:0 0 auto;width:112px;text-decoration:none}
+.slide img{width:112px;height:140px;object-fit:cover;border-radius:6px;border:1px solid #d8d2c4;display:block}
+.slide span{position:absolute;left:4px;top:4px;background:#1c4a44;color:#fff;border-radius:10px;font-size:12px;font-weight:bold;padding:1px 7px}
+img.tall{width:240px;height:auto;border-radius:6px;border:1px solid #d8d2c4;display:block}
+img.wide{width:100%;max-width:520px;height:auto;border-radius:6px;border:1px solid #d8d2c4;display:block}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.btn,.saveall,.copy,.copycode{display:inline-block;background:#e6efe9;color:#1c4a44;border:0;border-radius:10px;padding:9px 13px;font-weight:bold;font-size:14px;text-decoration:none;cursor:pointer;font-family:inherit}
+.btn.main,.saveall{background:#1c4a44;color:#fff}.saveall{font-size:17px;padding:12px 18px;margin:4px 0 8px}
+.btn::before{content:"⬇ "}
+table.links{border-collapse:collapse;background:#fff;border-radius:12px;width:100%}
+table.links th,table.links td{text-align:left;padding:10px 12px;border-bottom:1px solid #eee5d6;vertical-align:top}
+table.links th{width:230px}table.links th .meta{display:block}
+table.links td .copy{margin:2px 6px 2px 0}
 .link{background:#fff;border-radius:10px;padding:10px 14px;margin:8px 0;font-size:14px}
 .link code{display:block;margin:6px 0;font-size:12px;word-break:break-all;color:#1c4a44}
-.copy{background:#1c4a44;color:#fff;border:0;border-radius:8px;padding:6px 12px;font-weight:bold;cursor:pointer}
+details{margin-top:30px}summary{font-weight:bold;cursor:pointer;font-size:16px}
+details li{margin:6px 0;font-size:14px}details a{color:#1c4a44;font-weight:bold;margin-right:8px}details .btn{padding:3px 8px;font-size:13px}
 #notes{font-size:14px;background:#fff;border-radius:10px;padding:10px 14px;margin-top:14px}
 #notes:empty{display:none}#notes li{margin:2px 0}
 </style></head><body>
-<h1>New Horizons printed schedules</h1>
-<p class="meta">Built from the Narberth, Ashbridge and Zoom calendars. <span id="built"></span></p>
-<p class="meta">Each page is printed on its background from backgrounds/ (or on white). Overlay is the text, grid and labels alone, see-through, to place on any design.</p>
+<h1>New Horizons schedules to post and print</h1>
+<p class="meta">Built from the Narberth, Ashbridge and Zoom calendars. <span id="built"></span> Pictures appear a few minutes after a change.</p>
 <div id="notes"></div>
+<nav>${nav.join('')}</nav>
 ${sections.join('\n')}
 <script>
 (function () {
-  document.querySelectorAll('code.abs').forEach(function (c) {
-    var png = new URL(c.getAttribute('data-png'), location.href).href;
-    var pdf = new URL(c.getAttribute('data-pdf'), location.href).href;
-    var alt = c.getAttribute('data-alt').replace(/"/g, '');
-    c.textContent = '<a href="' + pdf + '"><img src="' + png + '" alt="' + alt + '" style="width:100%;height:auto"></a>';
-    c.parentNode.querySelector('.copy').addEventListener('click', function (e) {
-      navigator.clipboard.writeText(c.textContent).then(function () { e.target.textContent = 'Copied'; });
-    });
+  function abs(rel) { return new URL(rel, location.href).href; }
+  // Show the SVG until the picture exists.
+  document.querySelectorAll('img[data-svg]').forEach(function (im) {
+    im.addEventListener('error', function () { if (im.getAttribute('src') !== im.getAttribute('data-svg')) im.src = im.getAttribute('data-svg'); });
   });
-  document.querySelectorAll('a.opt').forEach(function (a) {
+  document.querySelectorAll('.opt').forEach(function (a) {
     fetch(a.getAttribute('data-src'), { method: 'HEAD', cache: 'no-store' })
       .then(function (r) { if (r.ok) a.hidden = false; }).catch(function () {});
   });
+  function flash(b, text) { var t = b.textContent; b.textContent = text; setTimeout(function () { b.textContent = t; }, 1600); }
+  document.querySelectorAll('button.copy').forEach(function (b) {
+    b.addEventListener('click', function () {
+      navigator.clipboard.writeText(abs(b.getAttribute('data-href'))).then(function () { flash(b, 'Copied'); });
+    });
+  });
+  document.querySelectorAll('code.abs').forEach(function (c) {
+    var alt = c.getAttribute('data-alt').replace(/"/g, '');
+    c.textContent = '<a href="' + abs(c.getAttribute('data-pdf')) + '"><img src="' + abs(c.getAttribute('data-png')) + '" alt="' + alt + '" style="width:100%;height:auto"></a>';
+    c.parentNode.querySelector('.copycode').addEventListener('click', function (e) {
+      navigator.clipboard.writeText(c.textContent).then(function () { flash(e.target, 'Copied'); });
+    });
+  });
+  // Save all: on a phone, the share sheet's Save Images puts the whole set in
+  // Photos in order; elsewhere, the zip; with neither, one file after another.
+  document.querySelectorAll('button.saveall').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var list = JSON.parse(b.getAttribute('data-files'));
+      var zip = b.getAttribute('data-zip');
+      var touch = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+      function one(i) {
+        if (i >= list.length) return;
+        var a = document.createElement('a'); a.href = list[i][0]; a.download = list[i][1];
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { one(i + 1); }, 400);
+      }
+      function fallback() {
+        if (!zip) return one(0);
+        fetch(zip, { method: 'HEAD', cache: 'no-store' }).then(function (r) {
+          if (!r.ok) return one(0);
+          var a = document.createElement('a'); a.href = zip; a.download = ''; document.body.appendChild(a); a.click(); a.remove();
+        }).catch(function () { one(0); });
+      }
+      if (!(touch && navigator.canShare)) return fallback();
+      flash(b, 'Getting the slides…');
+      Promise.all(list.map(function (f) {
+        return fetch(f[0], { cache: 'no-store' }).then(function (r) { return r.blob(); })
+          .then(function (blob) { return new File([blob], f[1], { type: 'image/png' }); });
+      })).then(function (files) {
+        if (!navigator.canShare({ files: files })) return fallback();
+        return navigator.share({ files: files });
+      }).catch(function (err) { if (!err || err.name !== 'AbortError') fallback(); });
+    });
+  });
   fetch('print.json', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (m) {
     var built = document.getElementById('built');
-    if (m.builtAt) built.textContent = 'Updated ' + new Date(m.builtAt).toLocaleString();
+    if (m.builtAt) built.textContent = 'Updated ' + new Date(m.builtAt).toLocaleString() + '.';
     var items = [];
     function add(list, text) { (list || []).forEach(function (x) { items.push(text(x)); }); }
     add(m.checks, function (x) { return x.day + ' ' + x.site + ': check the title "' + x.title + '"'; });
