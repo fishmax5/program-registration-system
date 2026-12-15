@@ -339,10 +339,14 @@ function publishPublicPagesToGitHub_(snapshot, options) {
 
     const state = readPublicPagesState_(settings);
     const now = Date.now();
-    // The printed schedules (99zzs) ride along: [] unless turned on, and [] between
-    // their hourly rebuilds, so this costs nothing when they are off.
+    // The printed schedules (99zzs) ride along: [] unless turned on, and [] unless
+    // a build is due (after a calendar sync, each morning, or forced), so most
+    // runs cost nothing.
     const files = buildPublicStaticFiles_(snapshot)
-      .concat(buildPrintScheduleFilesForPublish_({ force: !!(opts.force || opts.printForce) }));
+      .concat(buildPrintScheduleFilesForPublish_({
+        force: !!(opts.force || opts.printForce),
+        afterSync: !!opts.printAfterSync
+      }));
     let touched = false;
 
     files.forEach(file => {
@@ -404,9 +408,9 @@ function notePublicPagesFailure_(state, failure) {
  * 99y's call, after it has built the snapshot (the trigger, and the end of a
  * calendar sync). Never throws, and does nothing at all unless set up.
  */
-function publishPublicPagesAfterBuild_(snapshot) {
+function publishPublicPagesAfterBuild_(snapshot, options) {
   try {
-    return publishPublicPagesToGitHub_(snapshot, {});
+    return publishPublicPagesToGitHub_(snapshot, options || {});
   } catch (err) {
     log(`Public pages: publish after build failed (${err}).`);
     return null;
