@@ -111,8 +111,12 @@ the fixed `phone-{site}-this-week.zip` / `-next-week.zip`), from the list in
 
 ## Weekly flyer
 
-The weekly flyer shades every other day lightly (`highlights.dayBand`,
-`#1c4a44 0.1` by default) so the days are easy to tell apart.
+The weekly flyer follows Max's Canva flyers ("Week of Dec 14 2026" for the look,
+"Week of Dec 21 2026" for the spacing): teal header with the template's sizes, a cream
+page with a beige band on Tuesday and Thursday (`highlights.dayBand`, `#f1e6dc` by
+default), times in Lato Bold right-aligned, and each day only as tall as its rows. A
+closed day is one red line with no dot. It needs `fonts/Lato-Bold.ttf` and
+`fonts/Lato-Black.ttf` (OFL) installed where the PNGs are drawn.
 
 ## For the website: links that never change
 
