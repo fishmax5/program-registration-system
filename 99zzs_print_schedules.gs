@@ -1,0 +1,2189 @@
+// ============================================================================
+// 99zzs — PRINTED SCHEDULES: the monthly calendar and the weekly flyer, built
+// live from the three Google Calendars, published beside the public pages.
+// ============================================================================
+//
+// WHAT THIS REPLACES. Every month somebody copies last month's Canva calendar
+// and retypes ~100 programs into it, and every week the same again for the
+// "Week of …" flyer. Both follow written house rules (the monthly calendar's
+// style sheet and the weekly flyer's builder), and both drift from the
+// calendars the moment a program moves. This file applies those same rules to
+// the calendars directly, every hour, so the printed schedule is never older
+// than the last calendar edit.
+//
+// WHERE THE DATA COMES FROM, AND WHY NOT THE SNAPSHOT. The public snapshot
+// (86) is built for sign-ups: it drops cancelled sessions, past days, tentative
+// titles and every all-day event. A printed calendar needs exactly those —
+// "No Glee Club" in red, the whole month including last week, and the
+// "Center Closed For Winter Holidays" banner. So the builder reads the three
+// calendars itself (titles, times, all-day flags and locations only: never
+// descriptions, never guests) for the first of this month through the end of
+// next month, and applies the publishing standards in code:
+//
+//   * Page per site: Narberth + Zoom, Ashbridge + Zoom.
+//   * Federal holidays close BOTH centres (observed date: Saturday → Friday,
+//     Sunday → Monday), as do all-day "Closed"/"Closure" events, which apply
+//     to both sites unless they name only one. A closed day shows the closure
+//     alone, in red.
+//   * The same program at the same time on a site calendar and on Zoom prints
+//     once, tagged (H); every other Zoom program is tagged (Z).
+//   * Cancelled sessions ("No X", "*No X", "Cancelled X", "CANCELLED…: X")
+//     print as "No X" in red, below the day's black lines.
+//   * A leading "*" that is NOT a cancellation is a tentative session (20:
+//     parseEventTitle) and is held back; the manifest lists what was held.
+//   * Titles are trimmed by the house rules (printStandardTitle_).
+//   * Text is sized per cell to fill it, never below 8.7px.
+//
+// WHAT IT MAKES. SVG, laid out here with real font metrics (Liberation Sans,
+// which is metric-compatible with Arial, so a browser draws the same lines):
+//
+//   print/monthly-<site>-<yyyy-mm>.svg            the full grid (every program)
+//   print/monthly-<site>-<yyyy-mm>-compact.svg    weekly programs once, on top
+//   print/weekly-<site>-<yyyy-mm-dd>.svg          1080×1350, for social posts
+//   print/weekly-<site>-<yyyy-mm-dd>-letter.svg   the same flyer on letter paper
+//   print/print.json                              the manifest
+//   print/index.html                              the gallery staff print from
+//
+// Apps Script cannot rasterise, so PNG and PDF copies are made by a GitHub
+// Action in the Pages repository (tools/print-schedules/ in this repository
+// holds it, ready to install). Until it is installed the gallery serves the
+// SVGs, which print correctly from any browser.
+//
+// OFF UNTIL TURNED ON. Publishing rides on the public-pages publisher (99zu)
+// and adds nothing to it unless PRINT_SCHEDULES_SETTINGS_V1 says enabled —
+// Admin ▸ Sign-In & Door ▸ Printed Schedules on GitHub Pages…. It rebuilds at
+// most once an hour, and pushes only files whose content changed.
+//
+// QR CODES are drawn here (printQrMatrix_, byte mode, level M), not copied
+// from Canva, so their targets are settings, not pictures.
+
+const PRINT_SCHEDULES_SETTINGS_PROP_KEY = 'PRINT_SCHEDULES_SETTINGS_V1';
+const PRINT_SCHEDULES_BUILT_PROP_KEY = 'PRINT_SCHEDULES_BUILT_V1';
+const PRINT_SCHEDULES_REBUILD_MS = 55 * 60 * 1000;
+const PRINT_SCHEDULES_FOLDER = 'print';
+
+const PRINT_SCHEDULES_DEFAULTS = {
+  enabled: false,
+  allLinksUrl: 'https://www.newhorizonsseniorcenter.org/',
+  donateUrl: 'https://givebutter.com/c/NewHorizonsSeniorCenter',
+  appealUrl: 'https://givebutter.com/c/nh-annual-appeal-2026-27-o5ldiw',
+  appealLabel: 'Annual Appeal',
+  sites: ['Narberth', 'Ashbridge'],
+  // Monthly pages default to the Canva-made backgrounds that ship with the
+  // builder (tools/print-schedules/backgrounds/, copied into print/backgrounds/).
+  backgrounds: { monthly: 'monthly-{site}.png', weekly: '', letter: '' },
+  overlay: {},
+  // Single calendar mode (Max, Dec 15): '' builds one calendar per site; a
+  // site name puts both sites' programs on that site's calendar, each of the
+  // other site's lines labeled "@ Narberth" (or "@ Ashbridge").
+  singleCalendar: ''
+};
+
+const PRINT_SITE_INFO = {
+  Narberth: {
+    slug: 'narberth', upper: 'NARBERTH', place: 'NARBERTH', line2: '100 CONWAY AVE',
+    address: '100 Conway Ave, Narberth, PA 19072', accent: '#c9971c',
+    headerInk: '#6b2e0e', headerPlace: ['100 CONWAY AVE']
+  },
+  Ashbridge: {
+    slug: 'ashbridge', upper: 'ASHBRIDGE', place: 'ASHBRIDGE HOUSE', line2: 'BRYN MAWR',
+    address: 'Ashbridge House, 1301 Montgomery Ave, Bryn Mawr, PA 19010', accent: '#3f8f3a',
+    headerInk: '#304902', headerPlace: ['ASHBRIDGE HOUSE', 'BRYN MAWR']
+  }
+};
+// The pages are a see-through LAYER (text, grid, labels and tinted squares)
+// that goes on top of a background Max designs. Each paint is "#color opacity"
+// (or "none"), so the office can retune it from Script Properties without code.
+const PRINT_OVERLAY_DEFAULTS = {
+  textOpacity: 1,                 // solid text (Max, Dec 13)
+  ink: '#111111', labelInk: '#1c4a44', red: '#e01b1b',
+  panel: '#ffffff 0.55',          // every day square, and the label cards
+  grid: '#1c4a44 0.7',            // grid lines
+  bar: '#1c4a44 0.82',            // weekday bar, weekly header and footer bands
+  highlights: {
+    closed: '#ff2828 0.22',       // a closed day
+    cancelled: 'none',            // a day with a "No X" line
+    everyWeek: '#f2c94c 0.32',    // the compact layout's every-week row
+    alsoThisMonth: '#f2c94c 0.4', // the weekend strip
+    dayBand: '#ffffff 0.3',       // every other day on the weekly flyer
+    offMonth: 'none'              // squares before the 1st and after the last day
+  }
+};
+// Background files, looked up next to the pages (print/backgrounds/) unless a
+// full https link. {site} becomes narberth/ashbridge, {layout} full/compact.
+const PRINT_BACKGROUND_KEYS = ['monthly', 'weekly', 'letter'];
+const PRINT_BACKGROUND_DIR = 'backgrounds/';
+const PRINT_PHONE = '(610) 664-2544';
+const PRINT_WEBSITE = 'www.newhorizonsseniorcenter.org';
+
+const PRINT_COLORS = {
+  monthBg: '#b8db96', cell: '#ffffff', cellOff: '#d5ebc8', closed: '#ffcbcb',
+  ink: '#111111', muted: '#5b6b66', teal: '#1c4a44', red: '#ff2828', sun: '#f2c94c',
+  weekBg: '#f7f2e8', weekBand: '#f1e6dc', weekInk: '#1c3d3b', weekRed: '#c0392b',
+  footer: '#1e4544', cream: '#fff7da'
+};
+
+const PRINT_FONT_FAMILY = "'Liberation Sans', Arial, Helvetica, sans-serif";
+const PRINT_FONT_CHARS = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~–—’‘“”·•éèñüöáíóúàçâêîôû…½°©®™";
+const PRINT_FONT_BOLD = '278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,556,1000,278,278,500,500,333,350,556,556,611,611,611,556,278,611,611,556,556,556,556,278,611,611,1000,834,400,737,737,1000';
+const PRINT_FONT_REGULAR = '278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,556,1000,222,222,333,333,333,350,556,556,556,556,556,556,278,556,556,556,500,556,556,278,556,556,1000,834,400,737,737,1000';
+
+/** Settings merged over the defaults. Never throws. */
+function readPrintSchedulesSettings_() {
+  const out = Object.assign({}, PRINT_SCHEDULES_DEFAULTS);
+  try {
+    const raw = PropertiesService.getScriptProperties().getProperty(PRINT_SCHEDULES_SETTINGS_PROP_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw);
+      if (saved && typeof saved === 'object') Object.assign(out, saved);
+    }
+  } catch (err) { /* defaults */ }
+  ['allLinksUrl', 'donateUrl', 'appealUrl'].forEach(k => {
+    if (!/^https:\/\/[^\s"<>]+$/.test(String(out[k] || ''))) out[k] = '';
+  });
+  out.enabled = out.enabled === true;
+  const bg = Object.assign({}, PRINT_SCHEDULES_DEFAULTS.backgrounds, out.backgrounds || {});
+  out.backgrounds = {};
+  PRINT_BACKGROUND_KEYS.forEach(k => { out.backgrounds[k] = printBackgroundOk_(bg[k]) ? String(bg[k]) : ''; });
+  out.overlay = out.overlay && typeof out.overlay === 'object' ? out.overlay : {};
+  out.singleCalendar = PRINT_SITE_INFO[out.singleCalendar] ? out.singleCalendar : '';
+  return out;
+}
+
+/** A background is a plain file name in print/backgrounds/ or an https link. */
+function printBackgroundOk_(v) {
+  const s = String(v || '');
+  return /^[A-Za-z0-9._{}-]+\.(?:png|jpe?g|svg)$/i.test(s) || /^https:\/\/[^\s"<>]+$/.test(s);
+}
+
+/** "#rrggbb 0.5" -> { color, opacity }; "none" or anything unreadable -> null. */
+function printPaint_(spec) {
+  const m = /^\s*(#[0-9a-f]{3}(?:[0-9a-f]{3})?)\s*(?:\s([01](?:\.\d+)?|\.\d+))?\s*$/i.exec(String(spec || ''));
+  if (!m) return null;
+  const opacity = m[2] === undefined ? 1 : Math.max(0, Math.min(1, Number(m[2])));
+  return { color: m[1], opacity };
+}
+
+/** fill attributes for a paint spec, or fill="none". */
+function printFill_(spec) {
+  const p = printPaint_(spec);
+  if (!p || p.opacity === 0) return 'fill="none"';
+  return p.opacity >= 1 ? `fill="${p.color}"` : `fill="${p.color}" fill-opacity="${p.opacity}"`;
+}
+function printStroke_(spec, width) {
+  const p = printPaint_(spec);
+  if (!p || p.opacity === 0) return '';
+  return `stroke="${p.color}"${p.opacity < 1 ? ` stroke-opacity="${p.opacity}"` : ''} stroke-width="${width}"`;
+}
+/** A rectangle painted with a spec; '' when the spec is "none". */
+function printRect_(x, y, w, h, spec, extra) {
+  const fill = printFill_(spec);
+  if (fill === 'fill="none"' && !(extra || '').includes('stroke=')) return '';
+  return `<rect x="${printNum_(x)}" y="${printNum_(y)}" width="${printNum_(w)}" height="${printNum_(h)}" ${fill}${extra ? ' ' + extra : ''}/>`;
+}
+
+/** The overlay's look: defaults with any saved overrides that read correctly. */
+function printLook_(settings) {
+  const saved = (settings && settings.overlay) || {};
+  const look = JSON.parse(JSON.stringify(PRINT_OVERLAY_DEFAULTS));
+  const color = v => /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(String(v || ''));
+  const paint = v => String(v).trim().toLowerCase() === 'none' || !!printPaint_(v);
+  ['ink', 'labelInk', 'red'].forEach(k => { if (color(saved[k])) look[k] = saved[k]; });
+  ['panel', 'grid', 'bar'].forEach(k => { if (saved[k] !== undefined && paint(saved[k])) look[k] = String(saved[k]); });
+  const n = Number(saved.textOpacity);
+  if (saved.textOpacity !== undefined && n > 0 && n <= 1) look.textOpacity = n;
+  Object.keys(look.highlights).forEach(k => {
+    const v = saved.highlights && saved.highlights[k];
+    if (v !== undefined && paint(v)) look.highlights[k] = String(v);
+  });
+  return look;
+}
+
+/** The href for a background setting, with {site} and {layout} filled in. */
+function printBackgroundHref_(spec, site, layout) {
+  if (!spec || !printBackgroundOk_(spec)) return '';
+  const filled = String(spec).replace(/\{site\}/g, PRINT_SITE_INFO[site] ? PRINT_SITE_INFO[site].slug : '')
+    .replace(/\{layout\}/g, layout || '');
+  return /^https:\/\//.test(filled) ? filled : PRINT_BACKGROUND_DIR + filled;
+}
+
+/**
+ * The two pages for one layer: the layer alone (transparent, to drop onto a
+ * background by hand) and the layer on its background (or on white when no
+ * background is set), which is the one to print.
+ */
+function printPagePair_(w, h, title, layer, look, bgHref) {
+  // White first, so a background file that is missing still prints cleanly.
+  const back = `<rect width="${w}" height="${h}" fill="#ffffff"/>` + (bgHref
+    ? `<image x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="xMidYMid slice" href="${printEsc_(bgHref)}" xlink:href="${printEsc_(bgHref)}"/>`
+    : '');
+  return {
+    overlay: printSvgDocument_(w, h, `${title} (overlay)`, layer, look),
+    page: printSvgDocument_(w, h, title, back + layer, look)
+  };
+}
+
+// ----------------------------------------------------------------------------
+// Text metrics (Liberation Sans advance widths, per 1000 em)
+// ----------------------------------------------------------------------------
+
+let printFontTables_ = null;
+function printFontTable_(bold) {
+  if (!printFontTables_) {
+    const build = csv => {
+      const map = {};
+      csv.split(',').forEach((w, i) => { map[PRINT_FONT_CHARS.charAt(i)] = Number(w); });
+      return map;
+    };
+    printFontTables_ = { b: build(PRINT_FONT_BOLD), r: build(PRINT_FONT_REGULAR) };
+  }
+  return bold ? printFontTables_.b : printFontTables_.r;
+}
+
+/** Width in px of `text` at `size` px. */
+function printTextWidth_(text, size, bold) {
+  const table = printFontTable_(bold !== false);
+  let units = 0;
+  for (const ch of String(text)) units += table[ch] !== undefined ? table[ch] : 600;
+  return units * size / 1000;
+}
+
+/** Greedy word wrap; `widths` may be a number or [firstLine, rest]. */
+function printWrap_(text, size, widths, bold) {
+  const first = Array.isArray(widths) ? widths[0] : widths;
+  const rest = Array.isArray(widths) ? widths[1] : widths;
+  const lines = [];
+  let cur = '';
+  String(text).split(' ').filter(w => w !== '').forEach(word => {
+    const limit = lines.length ? rest : first;
+    const cand = cur ? `${cur} ${word}` : word;
+    if (cur && printTextWidth_(cand, size, bold) > limit) { lines.push(cur); cur = word; }
+    else cur = cand;
+  });
+  if (cur || !lines.length) lines.push(cur);
+  return lines;
+}
+
+function printEsc_(text) {
+  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function printNum_(n) {
+  return String(Math.round(n * 100) / 100);
+}
+
+/** One <text> element. opts: size, bold, fill, anchor, italic, spacing, family. */
+function printText_(x, y, text, opts) {
+  const o = opts || {};
+  const attrs = [`x="${printNum_(x)}"`, `y="${printNum_(y)}"`, `font-size="${printNum_(o.size || 12)}"`];
+  if (o.family) attrs.push(`font-family="${o.family}"`);
+  if (o.bold !== false) attrs.push('font-weight="bold"');
+  if (o.italic) attrs.push('font-style="italic"');
+  if (o.anchor) attrs.push(`text-anchor="${o.anchor}"`);
+  if (o.spacing) attrs.push(`letter-spacing="${o.spacing}"`);
+  attrs.push(`fill="${o.fill || PRINT_COLORS.ink}"`);
+  return `<text ${attrs.join(' ')}>${printEsc_(text)}</text>`;
+}
+
+// ----------------------------------------------------------------------------
+// Days (plain 'yyyy-MM-dd' keys; arithmetic in UTC so no DST surprises)
+// ----------------------------------------------------------------------------
+
+const PRINT_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+  'September', 'October', 'November', 'December'];
+const PRINT_WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+function printDayKey_(y, m, d) {
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.toISOString().slice(0, 10);
+}
+function printParseDay_(key) {
+  const p = String(key).split('-').map(Number);
+  return { y: p[0], m: p[1], d: p[2] };
+}
+function printAddDays_(key, n) {
+  const p = printParseDay_(key);
+  return printDayKey_(p.y, p.m, p.d + n);
+}
+/** 0 = Sunday … 6 = Saturday. */
+function printWeekday_(key) {
+  const p = printParseDay_(key);
+  return new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay();
+}
+function printDaysInMonth_(y, m) {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+/** The Monday on or before `key`. */
+function printMondayOf_(key) {
+  const wd = printWeekday_(key);
+  return printAddDays_(key, wd === 0 ? -6 : 1 - wd);
+}
+
+/** "10:30" from minutes after midnight (no am/pm, as printed). */
+function printClock_(min) {
+  const h = Math.floor(min / 60), m = min % 60;
+  return `${h % 12 || 12}:${('0' + m).slice(-2)}`;
+}
+
+// ----------------------------------------------------------------------------
+// Federal holidays (observed). Both centres close on every one.
+// ----------------------------------------------------------------------------
+
+function printNthWeekday_(y, m, weekday, n) {
+  const first = printDayKey_(y, m, 1);
+  const offset = (weekday - printWeekday_(first) + 7) % 7;
+  return printAddDays_(first, offset + 7 * (n - 1));
+}
+function printLastWeekday_(y, m, weekday) {
+  const last = printDayKey_(y, m, printDaysInMonth_(y, m));
+  return printAddDays_(last, -((printWeekday_(last) - weekday + 7) % 7));
+}
+function printObserved_(key) {
+  const wd = printWeekday_(key);
+  return wd === 6 ? printAddDays_(key, -1) : wd === 0 ? printAddDays_(key, 1) : key;
+}
+
+/** { 'yyyy-MM-dd': 'Holiday name' } for the observed federal holidays of `year`. */
+function printFederalHolidays_(year) {
+  const out = {};
+  const add = (key, name) => { out[key] = name; };
+  add(printObserved_(printDayKey_(year, 1, 1)), "New Year's Day");
+  add(printNthWeekday_(year, 1, 1, 3), 'Martin Luther King Jr. Day');
+  add(printNthWeekday_(year, 2, 1, 3), "Presidents' Day");
+  add(printLastWeekday_(year, 5, 1), 'Memorial Day');
+  add(printObserved_(printDayKey_(year, 6, 19)), 'Juneteenth');
+  add(printObserved_(printDayKey_(year, 7, 4)), 'Independence Day');
+  add(printNthWeekday_(year, 9, 1, 1), 'Labor Day');
+  add(printNthWeekday_(year, 10, 1, 2), "Indigenous Peoples' Day");
+  add(printObserved_(printDayKey_(year, 11, 11)), 'Veterans Day');
+  add(printNthWeekday_(year, 11, 4, 4), 'Thanksgiving');
+  add(printObserved_(printDayKey_(year, 12, 25)), 'Christmas');
+  // Next New Year's Day, observed on Friday Dec 31 when Jan 1 is a Saturday.
+  const next = printObserved_(printDayKey_(year + 1, 1, 1));
+  if (next.slice(0, 4) === String(year)) add(next, "New Year's Day");
+  return out;
+}
+
+// ----------------------------------------------------------------------------
+// Titles — the house rules
+// ----------------------------------------------------------------------------
+
+const PRINT_CANCEL_PREFIX = /^\s*\*?\s*(?:no\s+|cancel+ed\b[^:]{0,60}:\s*|cancel+ed\s+)/i;
+const PRINT_CANCEL_WORD = /[\s:–-]*\(?\bcancel+(?:ed|ation)?\b\)?[\s:!–-]*/i;
+const PRINT_CLOSURE = /\bclos(?:ed|ure|ing)\b/i;
+const PRINT_STATUS_TAGS = ['Open to All', 'Waitlisting', 'Current Students Only'];
+const PRINT_KEEP_TAGS = { 'time change': '[TIME CHANGE]', waitlist: '[Waitlist]' };
+
+// (regex on the cleaned, lower-cased title, standard name). First match wins.
+// The weekly flyer's list (build.py FIXED), so both print the same names.
+const PRINT_FIXED_NAMES = [
+  [/^(monday\s+)?t’ai chi( 1)?\b(?!.*(commit|intro|friday|2\b))/, 'T’ai Chi 1'],
+  [/^(intro to t’ai chi|t’ai chi w\/ commitment)/, 'Intro to T’ai Chi'],
+  [/^(friday\s+)?t’ai chi 2\b|^friday t’ai chi/, 'T’ai Chi 2'],
+  [/chair yoga.*palm/, 'Chair Yoga w/ Roe'],
+  [/^creative writing\b/, 'Creative Writing w/ Kath Hubbard'],
+  [/^low[ -]cost wills$/, 'Low-Cost Wills'],
+  [/^knit (and|&) chat$/, 'Knit & Chat'],
+  [/^walk (and|&) talk$/, 'Walk & Talk'],
+  [/^mah jongg free play \(?experienced only\)?$/, 'Mah Jongg Free Play (Experienced Only)'],
+  [/^mah jongg free play – open$/, 'Mah Jongg Free Play Open'],
+  [/^mah jongg \(for intermediate players\)$/, 'Mah Jongg (Int)'],
+  [/^beginning mah jongg instruction$/, 'Beginning Mah Jongg'],
+  [/^glee club rehearsal$/, 'Glee Club'],
+  [/^rich – rich conversations$/, 'Rich Conversations'],
+  [/^va\/ ?vet ?center outreach$/, 'VA/Vet Center Outreach']
+];
+const PRINT_TYPOS = [[/Luddington/g, 'Ludington'], [/Herbert\b/g, 'Hebert'], [/^Art [Ww]orkshop:/, 'Art:'], [/\bShafterr\b/g, 'Shafter']];
+
+function printTagsOf_(raw) {
+  const tags = [];
+  String(raw).replace(/\[([^\]]*)\]/g, (m, t) => { tags.push(t.trim()); return m; });
+  return tags;
+}
+
+/** The title's words with tags, stars, (Z)/(H) and filler removed. */
+function printBaseClean_(raw) {
+  let t = String(raw).replace(/ /g, ' ');
+  t = t.replace(/\[[^\]]*\]/g, ' ');
+  t = t.replace(/\((?:z|h|zoom|hybrid)\)/gi, ' ');
+  t = t.trim().replace(/^\*+/, '').replace(/\*+$/, '').replace(/\*/g, '').trim();
+  t = t.replace(/'/g, '’');
+  t = t.replace(/(^|[\s(])"/g, '$1“').replace(/"/g, '”');
+  t = t.replace(/\s*--+\s*/g, ' – ');
+  t = t.replace(/\s*-\s+|\s+-\s*/g, ' – ');
+  t = t.replace(/(\s)with(?=\s)/gi, '$1w/');
+  t = t.replace(/\bw\/\s*(?=\S)/g, 'w/ ');
+  // Filler the tags or the page already say (before the "– w/" collapse below,
+  // so "Watercolor: topic w/ Carol" doesn't leave a dangling dash).
+  t = t.replace(/\s*–?\s*\btopic\b\s*(?:tba|tbd)?\s*[:?]*\s*\??/gi, ' – ');
+  t = t.replace(/\s+zoom\s*$/i, '');
+  t = t.replace(/\s*\b(?:Film|Book|Topic)?\s*:\s*\?+\s*$/i, '');
+  t = t.replace(/\s*:\s*–\s*/g, ': ').replace(/(?:\s*–)+\s+w\//g, ' w/').replace(/:\s+w\//g, ' w/');
+  t = t.replace(/\(possibly\)/gi, ' ').replace(/\s+–\s+hybrid\b/gi, ' ');
+  t = t.replace(/\s+\bby\s*$/i, '');
+  PRINT_TYPOS.forEach(pair => { t = t.replace(pair[0], pair[1]); });
+  t = t.replace(/\bSen\b(?!\.)/g, 'Sen.').replace(/\bMLH\b/g, 'Main Line Health').replace(/\bEdition\b/g, 'Ed.');
+  t = t.replace(/\s+/g, ' ').replace(/(\s*–\s*)+/g, ' – ').replace(/^[\s–:]+|[\s–:]+$/g, '');
+  return t;
+}
+
+/** Strip the site's own name off the front ("Ashbridge Art in Nature Club"). */
+function printDropSitePrefix_(t) {
+  return t.replace(/^(?:Ashbridge|Narberth)\s+(?!House)/i, '');
+}
+
+/**
+ * The printed title. mode 'monthly' trims harder (the cells are small);
+ * 'weekly' keeps presenters' full names and week counters.
+ */
+function printStandardTitle_(raw, location, mode) {
+  const monthly = mode === 'monthly';
+  const tags = printTagsOf_(raw);
+  let t = printDropSitePrefix_(printBaseClean_(raw));
+  const low = t.toLowerCase();
+  for (let i = 0; i < PRINT_FIXED_NAMES.length; i++) {
+    if (PRINT_FIXED_NAMES[i][0].test(low)) { t = PRINT_FIXED_NAMES[i][1]; break; }
+  }
+  if (monthly) {
+    t = t.replace(/^Creative Writing w\/ Kath Hubbard$/, 'Creative Writing');
+    t = t.replace(/\b(?:Zoom|Class|Workshop)\b/gi, ' ').replace(/\s+Only\b/g, '');
+    t = t.replace(/\(\s*\)/g, '').replace(/\s+/g, ' ').replace(/^[\s–:]+|[\s–:]+$/g, '');
+    t = t.replace(/\s+:/g, ':').replace(/\bw\/\s+:/, 'w/');
+  } else {
+    const week = tags.map(x => /^week\s*(\d+)\s*(?:of|\/)\s*(\d+)$/i.exec(x)).filter(Boolean)[0];
+    if (week) t = `${t} (Week ${week[1]}/${week[2]})`;
+  }
+  const status = PRINT_STATUS_TAGS.filter(s => tags.some(x => x.toLowerCase() === s.toLowerCase()))[0];
+  if (status) t = `${t} [${status}]`;
+  const pre = [];
+  if (/chair yoga.*palm/i.test(raw)) pre.push('[OFFSITE @ PALM]');
+  else if (tags.some(x => /^offsite$/i.test(x)) || /\boffsite\b/i.test(raw)) {
+    const place = printOffsitePlace_(location);
+    pre.push(place ? `[OFFSITE @ ${place}]` : '[OFFSITE]');
+  }
+  tags.forEach(x => { if (PRINT_KEEP_TAGS[x.toLowerCase()]) pre.push(PRINT_KEEP_TAGS[x.toLowerCase()]); });
+  return (pre.join(' ') + ' ' + t).trim();
+}
+
+/** Short venue name ("Ludington Library") or else the town. */
+function printOffsitePlace_(location) {
+  const parts = String(location || '').split(',').map(p => p.trim()).filter(Boolean);
+  if (!parts.length) return '';
+  if (parts[0].length <= 18 && !/^\d/.test(parts[0])) return parts[0];
+  const st = parts.findIndex(p => /^[A-Z]{2}( \d{5}(-\d{4})?)?$/.test(p));
+  return st >= 1 ? parts[st - 1] : '';
+}
+
+/** 'cancelled' | 'tentative' | 'normal', and the title without the marker. */
+function printClassifyTitle_(raw) {
+  const s = String(raw || '').trim();
+  if (PRINT_CANCEL_PREFIX.test(s)) return { kind: 'cancelled', rest: s.replace(PRINT_CANCEL_PREFIX, '') };
+  if (/\bcancel+(?:ed|ation)\b/i.test(s)) return { kind: 'cancelled', rest: s.replace(PRINT_CANCEL_WORD, ' ').trim() };
+  if (s.charAt(0) === '*') return { kind: 'tentative', rest: s.slice(1).trim() };
+  return { kind: 'normal', rest: s };
+}
+
+/** Comparison key: the same program on two calendars. */
+function printProgramKey_(title) {
+  return String(title).toLowerCase().replace(/\[[^\]]*\]/g, '').replace(/[^a-z0-9]/g, '');
+}
+
+/** The program's name without its presenter or topic, to spot near-matches ("Art in Nature Club"). */
+function printLooseKey_(title) {
+  return printProgramKey_(String(title).replace(/^No\s+/, '').split(/\s+w\/\s|\s+–\s|:/)[0]);
+}
+
+/** "Center Closed For Winter Holidays" from an all-day closure title. */
+function printClosureText_(raw) {
+  let t = String(raw).replace(/\*/g, '').replace(/\b(?:Ashbridge|Narberth)(?:\s+House)?\b/gi, ' ')
+    .replace(/\s+/g, ' ').trim();
+  const m = /\b(?:center\s+)?clos(?:ed|ure|ing)\b\s*(for|[-–:])?\s*(.*)$/i.exec(t);
+  const rest = m ? m[2].trim() : '';
+  if (!rest) return 'Center Closed';
+  const cap = rest.charAt(0).toUpperCase() + rest.slice(1);
+  return m[1] && /for/i.test(m[1]) ? `Center Closed For ${cap}` : `Center Closed – ${cap}`;
+}
+
+// ----------------------------------------------------------------------------
+// The model: one site's days, with closures, (Z)/(H), cancellations
+// ----------------------------------------------------------------------------
+
+/**
+ * events: [{ cal: 'Narberth'|'Ashbridge'|'Zoom', allDay, day, endDay, startMin,
+ *            endMin, title, location }] — endDay is exclusive, for all-day events.
+ * Returns { site, closed: {day: {text, source}}, days: {day: [item]}, held,
+ *           weekend, dropped, checks }.
+ */
+function printSitePlan_(events, site, fromKey, toKey, mode) {
+  const plan = { site, closed: {}, days: {}, held: [], weekend: [], dropped: [], checks: [] };
+  const inRange = k => k >= fromKey && k <= toKey;
+  const isWeekday = k => { const wd = printWeekday_(k); return wd >= 1 && wd <= 5; };
+
+  for (let y = Number(fromKey.slice(0, 4)); y <= Number(toKey.slice(0, 4)); y++) {
+    const fed = printFederalHolidays_(y);
+    Object.keys(fed).forEach(k => {
+      if (inRange(k) && isWeekday(k)) plan.closed[k] = { text: `Center Closed For ${fed[k]}`, source: 'federal' };
+    });
+  }
+  (events || []).forEach(ev => {
+    if (!ev.allDay || ev.cal === 'Zoom' || !PRINT_CLOSURE.test(ev.title)) return;
+    const n = /narberth/i.test(ev.title), a = /ashbridge/i.test(ev.title);
+    if ((n || a) && !(site === 'Narberth' ? n : a)) return;
+    for (let k = ev.day; k < (ev.endDay || printAddDays_(ev.day, 1)); k = printAddDays_(k, 1)) {
+      if (inRange(k) && isWeekday(k)) plan.closed[k] = { text: printClosureText_(ev.title), source: 'calendar' };
+    }
+  });
+
+  const twins = {};
+  const mine = (events || []).filter(ev => ev.cal === site || ev.cal === 'Zoom')
+    .slice().sort((a, b) => (a.cal === 'Zoom' ? 1 : 0) - (b.cal === 'Zoom' ? 1 : 0));
+  mine.forEach(ev => {
+    if (ev.allDay && ev.cal !== 'Zoom' && PRINT_CLOSURE.test(ev.title)) return;
+    const cls = printClassifyTitle_(ev.title);
+    const span = [];
+    if (ev.allDay) {
+      for (let k = ev.day; k < (ev.endDay || printAddDays_(ev.day, 1)); k = printAddDays_(k, 1)) span.push(k);
+    } else span.push(ev.day);
+    if (cls.kind === 'tentative') {
+      span.filter(inRange).forEach(day => plan.held.push({ day, title: String(ev.title).trim(), cal: ev.cal }));
+      return;
+    }
+    const base = printStandardTitle_(cls.rest, ev.location, mode);
+    if (!base) return;
+    const red = cls.kind === 'cancelled';
+    const key = printProgramKey_(base);
+    span.forEach(day => {
+      if (!inRange(day)) return;
+      const twinKey = `${day}|${ev.allDay ? -1 : ev.startMin}|${key}|${red}`;
+      const twin = twins[twinKey];
+      if (twin) {
+        if (ev.cal === 'Zoom' && !twin.zoom) twin.hybrid = true;
+        return;
+      }
+      const item = {
+        day, cal: ev.cal, allDay: !!ev.allDay, startMin: ev.allDay ? -1 : ev.startMin,
+        endMin: ev.allDay ? -1 : ev.endMin, title: red ? `No ${base}` : base, key, red,
+        zoom: ev.cal === 'Zoom', hybrid: false, raw: String(ev.title).trim()
+      };
+      twins[twinKey] = item;
+      if (!isWeekday(day)) { plan.weekend.push(item); return; }
+      if (plan.closed[day]) { if (!red) plan.dropped.push(item); return; }
+      (plan.days[day] = plan.days[day] || []).push(item);
+      if (!red && /\?|\btb[ad]\b|\btopic\b/i.test(item.raw)) {
+        plan.checks.push({ day, title: item.raw, why: 'title still has a placeholder' });
+      }
+    });
+  });
+  Object.keys(plan.days).forEach(day => plan.days[day].sort(printItemOrder_));
+  plan.weekend.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : printItemOrder_(a, b)));
+  return plan;
+}
+
+/**
+ * Single calendar mode: the host site's plan with the other site's programs
+ * added, each labeled with its site (item.at). Zoom programs are already on
+ * the host plan; a program that is hybrid at the other site replaces the
+ * host's Zoom-only line for it. A day closed only at the other site gets a
+ * red "Narberth Closed" line; the host's own closures still close the day.
+ */
+function printMergedPlan_(events, host, fromKey, toKey, mode) {
+  const other = Object.keys(PRINT_SITE_INFO).filter(s => s !== host)[0];
+  const plan = printSitePlan_(events, host, fromKey, toKey, mode);
+  const away = printSitePlan_(events, other, fromKey, toKey, mode);
+  plan.single = { host, other };
+  const label = it => Object.assign({}, it, { at: other, key: `${it.key}@${other}` });
+  const swapZoomTwin = (list, it) => {
+    const twin = (list || []).filter(h => h.zoom && h.day === it.day && h.startMin === it.startMin &&
+      h.red === it.red && h.key === it.key)[0];
+    if (twin) list.splice(list.indexOf(twin), 1);
+  };
+  Object.keys(away.days).forEach(day => away.days[day].forEach(it => {
+    if (it.cal !== other) return;
+    if (plan.closed[day]) { if (!it.red) plan.dropped.push(it); return; }
+    const list = plan.days[day] = plan.days[day] || [];
+    if (it.hybrid) swapZoomTwin(list, it);
+    list.push(label(it));
+  }));
+  Object.keys(away.closed).forEach(day => {
+    if (plan.closed[day]) return;
+    const why = printPhoneClosedReason_(away.closed[day].text);
+    (plan.days[day] = plan.days[day] || []).push({
+      day, cal: other, allDay: true, startMin: -1, endMin: -1, red: true, zoom: false, hybrid: false,
+      title: `${other} Closed${why ? ` – ${why}` : ''}`, key: `closed@${other}`, closure: true, why, raw: away.closed[day].text
+    });
+  });
+  away.weekend.filter(it => it.cal === other).forEach(it => {
+    if (it.hybrid) swapZoomTwin(plan.weekend, it);
+    plan.weekend.push(label(it));
+  });
+  plan.held = plan.held.concat(away.held.filter(h => h.cal === other));
+  plan.checks = plan.checks.concat(away.checks);
+  plan.dropped = plan.dropped.concat(away.dropped.filter(d => d.cal === other));
+  Object.keys(plan.days).forEach(day => plan.days[day].sort(printItemOrder_));
+  plan.weekend.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : printItemOrder_(a, b)));
+  return plan;
+}
+
+function printItemOrder_(a, b) {
+  if (a.red !== b.red) return a.red ? 1 : -1;
+  if (a.startMin !== b.startMin) return a.startMin - b.startMin;
+  return a.title.replace(/^(\[[^\]]*\]\s*)+/, '').localeCompare(b.title.replace(/^(\[[^\]]*\]\s*)+/, ''));
+}
+
+function printItemTime_(item) {
+  return item.allDay ? '' : `${printClock_(item.startMin)}–${printClock_(item.endMin)}`;
+}
+
+/** "10:30–11:30 Creative Writing (Z)" — the monthly line. */
+function printMonthlyLabel_(item) {
+  const tag = item.red ? '' : item.hybrid ? ' (H)' : item.zoom ? ' (Z)' : '';
+  const time = printItemTime_(item);
+  return `${time ? time + ' ' : ''}${item.title}${tag}${item.at ? ` @ ${item.at}` : ''}`;
+}
+
+/**
+ * The compact calendar's "every week" programs: a program that runs on every
+ * open occurrence of its weekday in the month, missing at most one (with at
+ * least three occurrences). Returns { byWeekday: {1..5: [item]}, groups }.
+ */
+function printRecurringPrograms_(plan, monthDays) {
+  const open = {};
+  monthDays.forEach(day => {
+    const wd = printWeekday_(day);
+    if (wd < 1 || wd > 5 || plan.closed[day]) return;
+    (open[wd] = open[wd] || []).push(day);
+  });
+  const groups = {};
+  monthDays.forEach(day => {
+    (plan.days[day] || []).forEach(item => {
+      if (item.red || item.allDay) return;
+      const wd = printWeekday_(day);
+      const g = `${wd}|${item.key}|${item.startMin}|${item.endMin}|${item.zoom}|${item.hybrid}`;
+      (groups[g] = groups[g] || { wd, sample: item, days: {} }).days[day] = true;
+    });
+  });
+  const byWeekday = { 1: [], 2: [], 3: [], 4: [], 5: [] };
+  const chosen = [];
+  Object.keys(groups).forEach(g => {
+    const grp = groups[g];
+    const openDays = open[grp.wd] || [];
+    const count = openDays.filter(d => grp.days[d]).length;
+    if (openDays.length >= 3 && count >= openDays.length - 1) {
+      grp.openDays = openDays;
+      chosen.push(grp);
+      byWeekday[grp.wd].push(grp.sample);
+    }
+  });
+  Object.keys(byWeekday).forEach(wd => byWeekday[wd].sort(printItemOrder_));
+  return { byWeekday, groups: chosen };
+}
+
+/** The plan's day lists with the every-week programs taken out (and "No X" where one is missing). */
+function printCompactDays_(plan, recurring) {
+  const days = {};
+  Object.keys(plan.days).forEach(day => { days[day] = plan.days[day].slice(); });
+  recurring.groups.forEach(grp => {
+    const s = grp.sample;
+    grp.openDays.forEach(day => {
+      const list = days[day] = days[day] || [];
+      const at = list.findIndex(it => !it.red && it.key === s.key && it.startMin === s.startMin &&
+        it.endMin === s.endMin && it.zoom === s.zoom && it.hybrid === s.hybrid);
+      if (at >= 0) { list.splice(at, 1); return; }
+      // A typo or a new topic can make this week's copy look different; when a
+      // program with the same name is there, it isn't missing, so no "No".
+      const loose = printLooseKey_(s.title);
+      if (list.some(it => !it.red && printLooseKey_(it.title) === loose)) return;
+      if (!list.some(it => it.red && printProgramKey_(it.title.replace(/^No\s+/, '')) === s.key)) {
+        list.push(Object.assign({}, s, { day, red: true, title: `No ${s.title}`, synthetic: true, allDay: true, startMin: -1 }));
+      }
+    });
+    Object.keys(days).forEach(day => days[day].sort(printItemOrder_));
+  });
+  return days;
+}
+
+// ----------------------------------------------------------------------------
+// QR codes — byte mode, error correction level M, versions 1–15.
+// The algorithm is the standard one (ISO/IEC 18004), written out after
+// Project Nayuki's reference encoder; tests/print_schedules.test.js pins a
+// matrix against an independent encoder.
+// ----------------------------------------------------------------------------
+
+const PRINT_QR_ECC_M = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24];
+const PRINT_QR_BLOCKS_M = [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10];
+
+function printQrRawModules_(ver) {
+  let result = (16 * ver + 128) * ver + 64;
+  if (ver >= 2) {
+    const numAlign = Math.floor(ver / 7) + 2;
+    result -= (25 * numAlign - 10) * numAlign - 55;
+    if (ver >= 7) result -= 36;
+  }
+  return result;
+}
+function printQrDataCodewords_(ver) {
+  return Math.floor(printQrRawModules_(ver) / 8) - PRINT_QR_ECC_M[ver] * PRINT_QR_BLOCKS_M[ver];
+}
+function printQrAlignment_(ver) {
+  if (ver === 1) return [];
+  const numAlign = Math.floor(ver / 7) + 2;
+  const step = Math.ceil((ver * 4 + 4) / (numAlign * 2 - 2)) * 2;
+  const result = [6];
+  for (let pos = ver * 4 + 10; result.length < numAlign; pos -= step) result.splice(1, 0, pos);
+  return result;
+}
+function printQrMul_(x, y) {
+  let z = 0;
+  for (let i = 7; i >= 0; i--) {
+    z = (z << 1) ^ ((z >>> 7) * 0x11D);
+    z ^= ((y >>> i) & 1) * x;
+  }
+  return z & 0xFF;
+}
+function printQrDivisor_(degree) {
+  const result = new Array(degree).fill(0);
+  result[degree - 1] = 1;
+  let root = 1;
+  for (let i = 0; i < degree; i++) {
+    for (let j = 0; j < result.length; j++) {
+      result[j] = printQrMul_(result[j], root);
+      if (j + 1 < result.length) result[j] ^= result[j + 1];
+    }
+    root = printQrMul_(root, 0x02);
+  }
+  return result;
+}
+function printQrRemainder_(data, divisor) {
+  const result = divisor.map(() => 0);
+  data.forEach(b => {
+    const factor = b ^ result.shift();
+    result.push(0);
+    divisor.forEach((coef, i) => { result[i] ^= printQrMul_(coef, factor); });
+  });
+  return result;
+}
+function printUtf8Bytes_(text) {
+  const out = [];
+  const s = unescape(encodeURIComponent(String(text)));
+  for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i));
+  return out;
+}
+
+/**
+ * The module matrix (true = dark) for `text`, or null if it is too long.
+ * `forceMask` (0–7) is for tests; otherwise the lowest-penalty mask is used.
+ */
+function printQrMatrix_(text, forceMask) {
+  const bytes = printUtf8Bytes_(text);
+  let ver = 0;
+  for (let v = 1; v < PRINT_QR_ECC_M.length; v++) {
+    const ccBits = v <= 9 ? 8 : 16;
+    if (4 + ccBits + bytes.length * 8 <= printQrDataCodewords_(v) * 8) { ver = v; break; }
+  }
+  if (!ver) return null;
+
+  // Data bits.
+  const bits = [];
+  const put = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
+  put(4, 4);
+  put(bytes.length, ver <= 9 ? 8 : 16);
+  bytes.forEach(b => put(b, 8));
+  const capacity = printQrDataCodewords_(ver) * 8;
+  put(0, Math.min(4, capacity - bits.length));
+  put(0, (8 - bits.length % 8) % 8);
+  for (let pad = 0xEC; bits.length < capacity; pad ^= 0xEC ^ 0x11) put(pad, 8);
+  const data = [];
+  for (let i = 0; i < bits.length; i += 8) {
+    let b = 0;
+    for (let j = 0; j < 8; j++) b = (b << 1) | bits[i + j];
+    data.push(b);
+  }
+
+  // Error correction, interleaved.
+  const numBlocks = PRINT_QR_BLOCKS_M[ver];
+  const eccLen = PRINT_QR_ECC_M[ver];
+  const rawCodewords = Math.floor(printQrRawModules_(ver) / 8);
+  const numShort = numBlocks - rawCodewords % numBlocks;
+  const shortLen = Math.floor(rawCodewords / numBlocks);
+  const divisor = printQrDivisor_(eccLen);
+  const blocks = [];
+  for (let i = 0, k = 0; i < numBlocks; i++) {
+    const dat = data.slice(k, k + shortLen - eccLen + (i < numShort ? 0 : 1));
+    k += dat.length;
+    const ecc = printQrRemainder_(dat, divisor);
+    if (i < numShort) dat.push(0);
+    blocks.push(dat.concat(ecc));
+  }
+  const codewords = [];
+  for (let i = 0; i < blocks[0].length; i++) {
+    blocks.forEach((block, j) => {
+      if (i !== shortLen - eccLen || j >= numShort) codewords.push(block[i]);
+    });
+  }
+
+  // Function patterns.
+  const size = ver * 4 + 17;
+  const modules = [];
+  const isFn = [];
+  for (let y = 0; y < size; y++) { modules.push(new Array(size).fill(false)); isFn.push(new Array(size).fill(false)); }
+  const setFn = (x, y, dark) => { modules[y][x] = dark; isFn[y][x] = true; };
+  for (let i = 0; i < size; i++) { setFn(6, i, i % 2 === 0); setFn(i, 6, i % 2 === 0); }
+  [[3, 3], [size - 4, 3], [3, size - 4]].forEach(c => {
+    for (let dy = -4; dy <= 4; dy++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const xx = c[0] + dx, yy = c[1] + dy;
+        if (xx < 0 || yy < 0 || xx >= size || yy >= size) continue;
+        const dist = Math.max(Math.abs(dx), Math.abs(dy));
+        setFn(xx, yy, dist !== 2 && dist !== 4);
+      }
+    }
+  });
+  const align = printQrAlignment_(ver);
+  const last = align.length - 1;
+  align.forEach((ay, i) => align.forEach((ax, j) => {
+    if ((i === 0 && j === 0) || (i === 0 && j === last) || (i === last && j === 0)) return;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) setFn(ax + dx, ay + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+    }
+  }));
+  const drawFormat = mask => {
+    const fdata = (0 << 3) | mask;   // level M = 0b00
+    let rem = fdata;
+    for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+    const fbits = ((fdata << 10) | rem) ^ 0x5412;
+    const bit = i => ((fbits >>> i) & 1) !== 0;
+    for (let i = 0; i <= 5; i++) setFn(8, i, bit(i));
+    setFn(8, 7, bit(6)); setFn(8, 8, bit(7)); setFn(7, 8, bit(8));
+    for (let i = 9; i < 15; i++) setFn(14 - i, 8, bit(i));
+    for (let i = 0; i < 8; i++) setFn(size - 1 - i, 8, bit(i));
+    for (let i = 8; i < 15; i++) setFn(8, size - 15 + i, bit(i));
+    setFn(8, size - 8, true);
+  };
+  drawFormat(0);
+  if (ver >= 7) {
+    let rem = ver;
+    for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1F25);
+    const vbits = (ver << 12) | rem;
+    for (let i = 0; i < 18; i++) {
+      const dark = ((vbits >>> i) & 1) !== 0;
+      const a = size - 11 + i % 3, b = Math.floor(i / 3);
+      setFn(a, b, dark); setFn(b, a, dark);
+    }
+  }
+
+  // Codewords, zigzag.
+  let n = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let vert = 0; vert < size; vert++) {
+      for (let j = 0; j < 2; j++) {
+        const x = right - j;
+        const upward = ((right + 1) & 2) === 0;
+        const y = upward ? size - 1 - vert : vert;
+        if (!isFn[y][x] && n < codewords.length * 8) {
+          modules[y][x] = ((codewords[n >>> 3] >>> (7 - (n & 7))) & 1) !== 0;
+          n++;
+        }
+      }
+    }
+  }
+
+  const maskFns = [
+    (x, y) => (x + y) % 2, (x, y) => y % 2, (x, y) => x % 3, (x, y) => (x + y) % 3,
+    (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2, (x, y) => x * y % 2 + x * y % 3,
+    (x, y) => (x * y % 2 + x * y % 3) % 2, (x, y) => ((x + y) % 2 + x * y % 3) % 2
+  ];
+  const applyMask = mask => {
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) if (!isFn[y][x] && maskFns[mask](x, y) === 0) modules[y][x] = !modules[y][x];
+    }
+  };
+  let best = typeof forceMask === 'number' ? forceMask : -1;
+  if (best < 0) {
+    let bestScore = Infinity;
+    for (let mask = 0; mask < 8; mask++) {
+      applyMask(mask); drawFormat(mask);
+      const score = printQrPenalty_(modules);
+      if (score < bestScore) { bestScore = score; best = mask; }
+      applyMask(mask);
+    }
+  }
+  applyMask(best);
+  drawFormat(best);
+  return modules;
+}
+
+/** The four standard penalty rules, for choosing a mask. */
+function printQrPenalty_(m) {
+  const size = m.length;
+  let score = 0;
+  const lineScore = get => {
+    for (let a = 0; a < size; a++) {
+      let run = 1;
+      for (let b = 1; b <= size; b++) {
+        if (b < size && get(a, b) === get(a, b - 1)) run++;
+        else { if (run >= 5) score += 3 + (run - 5); run = 1; }
+      }
+      for (let b = 0; b + 7 <= size; b++) {
+        const p = [1, 0, 1, 1, 1, 0, 1].every((v, i) => get(a, b + i) === (v === 1));
+        if (!p) continue;
+        const lightBefore = [1, 2, 3, 4].every(i => b - i < 0 || !get(a, b - i));
+        const lightAfter = [0, 1, 2, 3].every(i => b + 7 + i >= size || !get(a, b + 7 + i));
+        if (lightBefore || lightAfter) score += 40;
+      }
+    }
+  };
+  lineScore((a, b) => m[a][b]);
+  lineScore((a, b) => m[b][a]);
+  let dark = 0;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (m[y][x]) dark++;
+      if (x + 1 < size && y + 1 < size && m[y][x] === m[y][x + 1] && m[y][x] === m[y + 1][x] && m[y][x] === m[y + 1][x + 1]) score += 3;
+    }
+  }
+  score += Math.floor(Math.abs(dark * 20 - size * size * 10) / (size * size)) * 10;
+  return score;
+}
+
+/** A QR code as an SVG group: white square (with quiet zone) and one dark path. */
+function printQrSvg_(text, x, y, size, ink) {
+  const matrix = text ? printQrMatrix_(text) : null;
+  if (!matrix) return '';
+  const n = matrix.length + 4;
+  const cell = size / n;
+  let d = '';
+  matrix.forEach((row, r) => row.forEach((dark, c) => {
+    if (dark) d += `M${printNum_(x + (c + 2) * cell)} ${printNum_(y + (r + 2) * cell)}h${printNum_(cell)}v${printNum_(cell)}h-${printNum_(cell)}z`;
+  }));
+  return `<g><rect x="${printNum_(x)}" y="${printNum_(y)}" width="${printNum_(size)}" height="${printNum_(size)}" fill="#ffffff"/>` +
+    `<path d="${d}" fill="${ink || '#000000'}" shape-rendering="crispEdges"/></g>`;
+}
+
+// ----------------------------------------------------------------------------
+// The monthly calendar — landscape letter, 1056 × 816 (11 × 8.5 in at 96 dpi)
+// ----------------------------------------------------------------------------
+
+const PRINT_MONTHLY = {
+  W: 1056, H: 816, x0: 30, colW: 199, cols: 5, barTop: 166, barH: 32, gridTop: 204,
+  gridBottom: 740, footTop: 745, footH: 67, maxSize: 14.5, minSize: 8.7, floorSize: 7.5, lineH: 1.3,
+  numberW: 30, numberH: 20
+};
+
+/** The month's weekday cells: [{ day, inMonth }] in week rows of five. */
+function printMonthWeeks_(y, m) {
+  const first = printDayKey_(y, m, 1);
+  const last = printDayKey_(y, m, printDaysInMonth_(y, m));
+  let start = printMondayOf_(first);
+  if (printWeekday_(first) === 0 || printWeekday_(first) === 6) start = printAddDays_(start, 7);
+  const weeks = [];
+  for (let monday = start; monday <= last; monday = printAddDays_(monday, 7)) {
+    const row = [];
+    for (let i = 0; i < 5; i++) {
+      const day = printAddDays_(monday, i);
+      row.push({ day, inMonth: day >= first && day <= last });
+    }
+    if (row.some(c => c.inMonth)) weeks.push(row);
+  }
+  return weeks;
+}
+
+/**
+ * Lays out one cell's lines: the largest size (step 0.1) at which every line
+ * fits, black first, red below. Returns { size, lines: [{text, red}], fits }.
+ */
+function printFitCell_(blackLabels, redLabels, width, height, opts) {
+  const o = opts || {};
+  const max = o.maxSize || PRINT_MONTHLY.maxSize;
+  const min = o.minSize || PRINT_MONTHLY.minSize;
+  const lineH = o.lineH || PRINT_MONTHLY.lineH;
+  const firstW = width - (o.reserveFirst || 0);
+  const wrapAll = size => {
+    const lines = [];
+    blackLabels.concat(redLabels).forEach((label, i) => {
+      const red = i >= blackLabels.length;
+      printWrap_(label, size, [lines.length ? width : firstW, width]).forEach(text => lines.push({ text, red }));
+    });
+    return lines;
+  };
+  // Past the usual floor, a crowded day may shrink to `floor` (flagged in the
+  // manifest) so nothing spills into the next week's row.
+  const floor = Math.min(min, o.floor || min);
+  for (let size = max; size >= floor - 1e-9; size = Math.round((size - 0.1) * 10) / 10) {
+    const lines = wrapAll(size);
+    if (lines.length * size * lineH <= height) return { size, lines, fits: size >= min - 1e-9, overflow: false };
+  }
+  return { size: floor, lines: wrapAll(floor), fits: false, overflow: true };
+}
+
+function printDrawLines_(lines, size, x, top, height, opts) {
+  const o = opts || {};
+  const lineH = o.lineH || PRINT_MONTHLY.lineH;
+  const block = lines.length * size * lineH;
+  const start = top + Math.max(0, (height - block) / 2);
+  return lines.map((line, i) => printText_(o.anchor === 'middle' ? x : x,
+    start + size * 0.95 + i * size * lineH + (lineH - 1) * size / 2, line.text,
+    { size, fill: line.red ? (o.red || PRINT_COLORS.red) : (o.ink || PRINT_COLORS.ink), anchor: o.anchor })).join('');
+}
+
+// The header labels as Max's Canva calendar has them (Dec 13: "keep the
+// original labels on the header from canva", then "copy the designs exactly so
+// you get the font"): no cards, the same places, sizes, colors and letter
+// spacing, in Canva's own face, Archivo Black (open licence; the renderer
+// installs it from tools/print-schedules/fonts). tops are Canva's text boxes
+// on the 1056x816 page; spacing is in em, as Canva gives it.
+const PRINT_HEADER_FONT = "'Archivo Black', 'Liberation Sans', Arial, Helvetica, sans-serif";
+const PRINT_HEADER = {
+  Narberth: { left: 178.2, right: 880, place: [53.6, 20, 1.2], phone: 72.6, web: 106 },
+  Ashbridge: { left: 176.8, right: 880, place: [48.4, 18.67, 1.08], phone: 90.1, web: 123.5 }
+};
+
+/** One header label, centered on cx, its Canva box top at `top`; shrinks to fit maxW. */
+function printHeaderLabel_(cx, top, text, size, fill, maxW, spacingEm) {
+  // Archivo Black runs up to ~1.19x Liberation Sans Bold's widths.
+  const em = spacingEm || 0;
+  const est = printTextWidth_(text, size) * 1.2 + em * size * (String(text).length - 1);
+  const fit = est > maxW ? size * maxW / est : size;
+  return printText_(cx + em * fit / 2, top + fit * 0.93, text,
+    { size: fit, anchor: 'middle', fill, family: PRINT_HEADER_FONT, bold: false,
+      spacing: em ? printNum_(em * fit) : 0 });
+}
+
+/** The header labels: NEW HORIZONS / site / MON YYYY / CALENDAR, and the address side. */
+function printMonthlyHeader_(site, y, m, look) {
+  // Labels only: the art (arches, wordmark, colors) is the background's.
+  const info = PRINT_SITE_INFO[site];
+  const at = PRINT_HEADER[site] || PRINT_HEADER.Ashbridge;
+  const brown = info.headerInk || look.labelInk;
+  const black = look.ink;
+  const mon = PRINT_MONTHS[m - 1].slice(0, 3).toUpperCase();
+  const out = [];
+  out.push(printHeaderLabel_(at.left, 27.7, 'NEW HORIZONS', 19.94, brown, 246, -0.059));
+  out.push(printHeaderLabel_(at.left, 51.1, info.upper, 38.2, black, 300));
+  out.push(printHeaderLabel_(at.left, 89.4, `${mon} ${y}`, 38.2, black, 290));
+  out.push(printHeaderLabel_(at.left, 133.1, 'CALENDAR', 19.94, brown, 246, -0.059));
+  const [placeTop, placeSize, placeLh] = at.place;
+  (info.headerPlace || [info.place]).forEach((line, i) =>
+    out.push(printHeaderLabel_(at.right, placeTop + i * placeSize * placeLh, line, placeSize, brown, 330, -0.079)));
+  out.push(printHeaderLabel_(at.right, at.phone, PRINT_PHONE, 33.5, black, 322));
+  out.push(printHeaderLabel_(at.right, at.web, PRINT_WEBSITE, 17.33, brown, 336, -0.079));
+  return out.join('');
+}
+
+// The footer as Max's Canva calendar lays it out (Dec 15): Website and Donate
+// QR codes with their labels on the left, the thank-you between them, the
+// sign-up notes on the right. Labels in Archivo Black, notes in the body face,
+// the same pair of fonts the phone slides use.
+function printMonthlyFooter_(settings, look) {
+  const L = PRINT_MONTHLY;
+  const top = L.footTop, h = L.footH;
+  const ink = look.labelInk;
+  // No panel: the footer sits on the page's own background (Max, Dec 15).
+  const out = [];
+  const q = 50, qTop = top + h - q - 3;
+  const code = (url, label, x) => {
+    out.push(printText_(x + q / 2, qTop - 4, label,
+      { size: 10.5, anchor: 'middle', fill: ink, family: PRINT_HEADER_FONT, bold: false, spacing: 0.4 }));
+    out.push(printQrSvg_(url, x, qTop, q, ink));
+  };
+  let x = 40;
+  if (settings.allLinksUrl) { code(settings.allLinksUrl, 'WEBSITE', x); x += q + 10; }
+  ['New Horizons', 'Always Welcomes', 'Your Donations.', 'Thank You!'].forEach((line, i) =>
+    out.push(printText_(x + 66, top + 17 + i * 14.5, line, { size: 12.5, anchor: 'middle', fill: ink })));
+  x += 132;
+  if (settings.donateUrl) code(settings.donateUrl, 'DONATE', x);
+  out.push(printText_(470, top + 30, 'Always visit the website for program', { size: 12, anchor: 'middle', fill: ink, italic: true }));
+  out.push(printText_(470, top + 46, 'details and last-minute updates', { size: 12, anchor: 'middle', fill: ink, italic: true }));
+  ['(Z) ZOOM  |  (H) HYBRID', 'PLEASE SIGN UP FOR ALL PROGRAMS AND LUNCH IN ADVANCE', 'CALL TO GET ONE ON ONE SUPPORT']
+    .forEach((line, i) => out.push(printText_(1015, top + 21 + i * 17, line,
+      { size: i ? 11.5 : 13, anchor: 'end', fill: i === 1 ? look.ink : ink, family: i ? undefined : PRINT_HEADER_FONT, bold: i ? undefined : false })));
+  return out.join('');
+}
+
+/** One day cell. */
+function printMonthlyCell_(x, y, w, h, cell, items, closed, notes, emptyText, look) {
+  const L = PRINT_MONTHLY;
+  const H = look.highlights;
+  const out = [];
+  // Squares: the panel tint, then a highlight for what kind of day it is.
+  const outline = printRect_(x, y, w, h, 'none', printStroke_(look.grid, 1));
+  if (!cell.inMonth) {
+    out.push(printRect_(x, y, w, h, H.offMonth), outline);
+    return out.join('');
+  }
+  out.push(printRect_(x, y, w, h, look.panel));
+  if (closed) out.push(printRect_(x, y, w, h, H.closed));
+  else if (items.some(it => it.red)) out.push(printRect_(x, y, w, h, H.cancelled));
+  out.push(outline);
+  out.push(printText_(x + w - 5, y + 17, String(Number(cell.day.slice(8))), { size: 15.4, anchor: 'end', fill: look.ink }));
+  const left = x + 5, width = w - 12, top = y + 4, height = h - 8;
+  if (closed) {
+    const lines = printWrap_(closed.text, 14, width - 10).map(text => ({ text, red: true }));
+    out.push(printDrawLines_(lines, 14, x + w / 2, y + 20, h - 26, { anchor: 'middle', red: look.red }));
+    return out.join('');
+  }
+  const black = items.filter(it => !it.red).map(printMonthlyLabel_);
+  const red = items.filter(it => it.red).map(printMonthlyLabel_);
+  if (!black.length && !red.length) {
+    if (emptyText) {
+      const lines = printWrap_(emptyText, 11, width - 16);
+      out.push(lines.map((text, i) => printText_(x + w / 2, y + h / 2 + (i - (lines.length - 1) / 2) * 14 + 4, text,
+        { size: 11, anchor: 'middle', fill: look.labelInk, bold: false, italic: true })).join(''));
+    }
+    return out.join('');
+  }
+  const fit = printFitCell_(black, red, width, height, { reserveFirst: L.numberW, floor: L.floorSize });
+  if (!fit.fits && notes) {
+    notes.push({ day: cell.day, why: fit.overflow
+      ? `${items.length} programs do not fit even at ${L.floorSize}px; the last lines are cut off`
+      : `${items.length} programs only fit at ${fit.size}px, under the usual ${L.minSize}px` });
+  }
+  // A cell never draws past its own borders.
+  const clip = `cell-${cell.day}-${Math.round(x)}`;
+  out.push(`<clipPath id="${clip}"><rect x="${printNum_(x)}" y="${printNum_(y)}" width="${printNum_(w)}" height="${printNum_(h)}"/></clipPath>`);
+  out.push(`<g clip-path="url(#${clip})">${printDrawLines_(fit.lines, fit.size, left, top, height, { ink: look.ink, red: look.red })}</g>`);
+  return out.join('');
+}
+
+/**
+ * One site's month as a see-through layer. `layout` 'full' or 'compact'.
+ * Returns { svg (the page to print), overlay (the layer alone), notes }.
+ */
+function printMonthlySvg_(plan, y, m, site, settings, layout) {
+  const L = PRINT_MONTHLY;
+  const look = printLook_(settings);
+  const H = look.highlights;
+  const notes = [];
+  const weeks = printMonthWeeks_(y, m);
+  const monthDays = [];
+  for (let d = 1; d <= printDaysInMonth_(y, m); d++) monthDays.push(printDayKey_(y, m, d));
+  const monthPrefix = printDayKey_(y, m, 1).slice(0, 7);
+  const specials = plan.weekend.filter(it => it.day.slice(0, 7) === monthPrefix);
+
+  let days = plan.days;
+  let everyWeek = null;
+  if (layout === 'compact') {
+    const recurring = printRecurringPrograms_(plan, monthDays);
+    days = printCompactDays_(plan, recurring);
+    everyWeek = recurring.byWeekday;
+  }
+
+  const out = [];
+  out.push(printMonthlyHeader_(site, y, m, look));
+  ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY'].forEach((name, i) => {
+    const x = L.x0 + i * L.colW;
+    out.push(printRect_(x + 0.5, L.barTop, L.colW - 1, L.barH, look.bar));
+    out.push(printText_(x + L.colW / 2 + 1, L.barTop + 22, name,
+      { size: 15, anchor: 'middle', fill: '#ffffff', spacing: 2, family: PRINT_HEADER_FONT, bold: false }));
+  });
+
+  let gridTop = L.gridTop;
+  let gridBottom = L.gridBottom;
+  if (specials.length) {
+    gridBottom -= 24;
+    const text = 'ALSO THIS MONTH:  ' + specials.map(it => {
+      const wd = PRINT_WEEKDAYS[printWeekday_(it.day)].slice(0, 3);
+      const time = printItemTime_(it);
+      return `${wd} ${Number(it.day.slice(5, 7))}/${Number(it.day.slice(8))}${time ? ' ' + time : ''} ${it.title}${it.hybrid ? ' (H)' : it.zoom ? ' (Z)' : ''}`;
+    }).join('   ·   ');
+    const size = Math.max(8.7, Math.min(13, 12.5 * 985 / Math.max(1, printTextWidth_(text, 12.5))));
+    out.push(printRect_(30, gridBottom + 3, 995, 20, look.panel, 'rx="4"'));
+    out.push(printRect_(30, gridBottom + 3, 995, 20, H.alsoThisMonth, 'rx="4"'));
+    out.push(printText_(528, gridBottom + 17.5, text, { size, anchor: 'middle', fill: look.labelInk }));
+  }
+
+  if (everyWeek) {
+    const width = L.colW - 10;
+    const fits = [1, 2, 3, 4, 5].map(wd => everyWeek[wd].map(printMonthlyLabel_));
+    let size = 12;
+    const linesAt = s => Math.max(1, ...fits.map(labels => labels.reduce((n, l) => n + printWrap_(l, s, width).length, 0)));
+    while (size > 9.5 && linesAt(size) * size * L.lineH > 150) size = Math.round((size - 0.5) * 10) / 10;
+    const h = Math.ceil(18 + linesAt(size) * size * L.lineH + 8);
+    fits.forEach((labels, i) => {
+      const x = L.x0 + i * L.colW;
+      out.push(printRect_(x, gridTop, L.colW, h, look.panel));
+      out.push(printRect_(x, gridTop, L.colW, h, H.everyWeek, printStroke_(look.grid, 1)));
+      out.push(printText_(x + 5, gridTop + 13, 'EVERY WEEK · open days', { size: 9, fill: look.labelInk, spacing: 1 }));
+      const lines = [];
+      labels.forEach(l => printWrap_(l, size, width).forEach(text => lines.push({ text, red: false })));
+      out.push(printDrawLines_(lines, size, x + 5, gridTop + 18, h - 22, { ink: look.ink }));
+    });
+    gridTop += h + 4;
+  }
+
+  const rowH = (gridBottom - gridTop) / weeks.length;
+  weeks.forEach((row, r) => {
+    row.forEach((cell, i) => {
+      out.push(printMonthlyCell_(L.x0 + i * L.colW, gridTop + r * rowH, L.colW, rowH, cell,
+        days[cell.day] || [], cell.inMonth ? plan.closed[cell.day] : null, notes,
+        layout === 'compact' ? 'Every-week programs only' : '', look));
+    });
+  });
+  out.push(printMonthlyFooter_(settings, look));
+  const title = `New Horizons ${site} — ${PRINT_MONTHS[m - 1]} ${y}${layout === 'compact' ? ' (compact)' : ''}`;
+  const bg = printBackgroundHref_(settings.backgrounds && settings.backgrounds.monthly, site, layout);
+  const pair = printPagePair_(L.W, L.H, title, out.join(''), look, bg);
+  return { svg: pair.page, overlay: pair.overlay, notes };
+}
+
+function printSvgDocument_(w, h, title, body, look) {
+  const style = look && look.textOpacity < 1 ? `<style>text{fill-opacity:${look.textOpacity}}</style>` : '';
+  return `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="${printEsc_(PRINT_FONT_FAMILY)}">` +
+    `<title>${printEsc_(title)}</title>${style}${body}</svg>\n`;
+}
+
+// ----------------------------------------------------------------------------
+// The weekly flyer — 1080 × 1350 (and the same flyer on letter paper)
+// ----------------------------------------------------------------------------
+
+const PRINT_WEEKLY = {
+  W: 1080, H: 1350, headH: 196, Y0: 212, Y1: 1150, footTop: 1166, gap: 6,
+  labelX: 40, timeX: 166, dotX: 342, titleX: 362, right: 1046, labelH: 78,
+  // (line pitch, band padding, font size), largest first — the weekly builder's steps.
+  steps: [[29, 20, 27], [28, 18, 27], [27, 16, 27], [27, 14, 27], [26, 14, 26], [25, 12, 25],
+    [24, 12, 24], [22, 10, 22], [20, 8, 20], [18, 8, 18]]
+};
+const PRINT_WEEKLY_ACCENT = { Narberth: '#e0b33a', Ashbridge: '#4da72d' };
+
+function printWeekRangeText_(monday) {
+  const friday = printAddDays_(monday, 4);
+  const a = printParseDay_(monday), b = printParseDay_(friday);
+  if (a.m === b.m) return `Week of ${PRINT_MONTHS[a.m - 1]} ${a.d} – ${b.d}, ${b.y}`;
+  return `Week of ${PRINT_MONTHS[a.m - 1].slice(0, 3)} ${a.d} – ${PRINT_MONTHS[b.m - 1].slice(0, 3)} ${b.d}, ${b.y}`;
+}
+
+/** The week's five days as rows to draw: [{ day, closed, rows: [{time, title, red, dot}] }]. */
+function printWeekRows_(plan, monday) {
+  const out = [];
+  for (let i = 0; i < 5; i++) {
+    const day = printAddDays_(monday, i);
+    const closed = plan.closed[day];
+    const rows = closed
+      ? [{ time: '', title: closed.text, red: true, dot: '' }]
+      : (plan.days[day] || []).map(it => ({
+        time: it.allDay ? 'All Day' : printItemTime_(it), title: it.at ? `${it.title} @ ${it.at}` : it.title, red: it.red,
+        dot: it.red ? '' : it.hybrid ? 'hybrid' : it.zoom ? 'zoom' : 'person'
+      }));
+    out.push({ day, closed: !!closed, rows });
+  }
+  return out;
+}
+
+/** Picks the largest step at which every day fits. */
+function printWeeklyLayout_(days) {
+  const L = PRINT_WEEKLY;
+  const width = L.right - L.titleX;
+  let chosen = null;
+  for (let s = 0; s < L.steps.length; s++) {
+    const [pitch, pad, size] = L.steps[s];
+    days.forEach(d => {
+      d.rows.forEach(r => {
+        r.lines = printWrap_(r.title, size, d.closed ? L.right - L.timeX : width);
+      });
+      d.n = Math.max(1, d.rows.reduce((n, r) => n + r.lines.length, 0));
+      d.h = Math.max(L.labelH, d.n * pitch + pad);
+    });
+    const total = days.reduce((t, d) => t + d.h, 0) + 4 * L.gap;
+    chosen = { pitch, pad, size, fits: total <= L.Y1 - L.Y0, total };
+    if (chosen.fits) break;
+  }
+  return chosen;
+}
+
+function printDot_(kind, cx, cy, r, color) {
+  if (kind === 'person') return `<circle cx="${printNum_(cx)}" cy="${printNum_(cy)}" r="${printNum_(r)}" fill="${color}"/>`;
+  if (kind === 'zoom') return `<circle cx="${printNum_(cx)}" cy="${printNum_(cy)}" r="${printNum_(r - 1.25)}" fill="none" stroke="${color}" stroke-width="2.5"/>`;
+  if (kind === 'hybrid') {
+    return `<circle cx="${printNum_(cx)}" cy="${printNum_(cy)}" r="${printNum_(r - 1.25)}" fill="none" stroke="${color}" stroke-width="2.5"/>` +
+      `<path d="M${printNum_(cx)} ${printNum_(cy - r)}A${printNum_(r)} ${printNum_(r)} 0 0 0 ${printNum_(cx)} ${printNum_(cy + r)}Z" fill="${color}"/>`;
+  }
+  return '';
+}
+
+/** The flyer's body (without the <svg> wrapper), and notes. */
+function printWeeklyBody_(plan, monday, site, settings, look) {
+  const L = PRINT_WEEKLY;
+  const H = look.highlights;
+  const white = '#ffffff', soft = '#e6f0ed';
+  const notes = [];
+  const days = printWeekRows_(plan, monday);
+  const fit = printWeeklyLayout_(days);
+  if (!fit.fits) notes.push({ day: monday, why: 'the week does not fit even at the smallest size' });
+  const anyHybrid = days.some(d => d.rows.some(r => r.dot === 'hybrid'));
+
+  const out = [];
+  out.push(printRect_(0, 0, L.W, L.headH, look.bar));
+  out.push(printText_(54, 74, 'NEW HORIZONS AT', { size: 26, fill: white, spacing: 3 }));
+  const siteName = site === 'Ashbridge' ? 'Ashbridge House' : site;
+  // The name stops short of the tagline on the right (x ≈ 545).
+  const nameSize = Math.min(70, Math.floor(70 * 480 / printTextWidth_(siteName, 70)));
+  out.push(printText_(50, 150, siteName, { size: nameSize, fill: PRINT_WEEKLY_ACCENT[site] || white }));
+  const range = printWeekRangeText_(monday);
+  const rangeSize = Math.min(34, 34 * 560 / printTextWidth_(range, 34));
+  out.push(printText_(1040, 78, range, { size: rangeSize, fill: white, anchor: 'end' }));
+  out.push(printText_(1040, 110, 'A DAYTIME COMMUNITY CENTER FOR ACTIVE ADULTS 55+', { size: 15, fill: soft, anchor: 'end', spacing: 1 }));
+  // Legend.
+  const legend = [['person', 'In person'], ['zoom', 'On Zoom']].concat(anyHybrid ? [['hybrid', 'Hybrid']] : []);
+  let lx = 1040;
+  legend.slice().reverse().forEach(([kind, label]) => {
+    const w = printTextWidth_(label, 19);
+    out.push(printText_(lx, 160, label, { size: 19, fill: white, anchor: 'end' }));
+    out.push(printDot_(kind, lx - w - 16, 153, 8, white));
+    lx -= w + 52;
+  });
+
+  const spare = Math.max(0, (L.Y1 - L.Y0) - fit.total);
+  let y = L.Y0;
+  days.forEach((d, i) => {
+    const h = d.h + spare / 5;
+    // Each day sits on the panel tint; every other day and closed days get a highlight.
+    out.push(printRect_(24, y - L.gap / 2 + 1, L.W - 48, h + L.gap - 2, look.panel, 'rx="10"'));
+    const tint = d.closed ? H.closed : i % 2 === 1 ? H.dayBand : 'none';
+    out.push(printRect_(24, y - L.gap / 2 + 1, L.W - 48, h + L.gap - 2, tint, 'rx="10"'));
+    const wd = PRINT_WEEKDAYS[printWeekday_(d.day)].slice(0, 3).toUpperCase();
+    const dateNum = String(Number(d.day.slice(8)));
+    const labelTop = y + Math.max(0, (h - L.labelH) / 2);
+    out.push(printText_(L.labelX + 44, labelTop + 28, wd, { size: 24, fill: look.labelInk, anchor: 'middle', spacing: 2 }));
+    out.push(printText_(L.labelX + 44, labelTop + 70, dateNum, { size: 44, fill: look.labelInk, anchor: 'middle' }));
+    const block = d.n * fit.pitch;
+    let ly = y + (h - block) / 2;
+    if (!d.rows.length) {
+      out.push(printText_(L.timeX, ly + fit.pitch * 0.75, 'No programs scheduled', { size: fit.size, fill: look.labelInk, bold: false, italic: true }));
+    }
+    d.rows.forEach(r => {
+      const color = r.red ? look.red : look.ink;
+      const base = ly + fit.pitch * 0.75;
+      if (d.closed) {
+        out.push(printText_(L.timeX, base, r.title, { size: fit.size, fill: color }));
+        ly += fit.pitch;
+        return;
+      }
+      if (r.time) out.push(printText_(L.timeX, base, r.time, { size: fit.size * 0.92, fill: color, bold: false }));
+      out.push(printDot_(r.dot, L.dotX, base - fit.size * 0.33, fit.size * 0.27, color));
+      r.lines.forEach((line, k) => {
+        out.push(printText_(L.titleX, base + k * fit.pitch, line, { size: fit.size, fill: color }));
+      });
+      ly += r.lines.length * fit.pitch;
+    });
+    y += h + L.gap;
+  });
+
+  // Footer.
+  const F = L.footTop;
+  out.push(printRect_(0, F, L.W, L.H - F, look.bar));
+  const info = PRINT_SITE_INFO[site];
+  out.push(printText_(54, F + 50, info.address, { size: printTextWidth_(info.address, 24) > 640 ? 20 : 24, fill: white }));
+  out.push(printText_(54, F + 86, `newhorizonsseniorcenter.org  ·  ${PRINT_PHONE}`, { size: 22, fill: soft, bold: false }));
+  out.push(`<rect x="54" y="${F + 104}" width="${printNum_(printTextWidth_('Zoom link provided upon registration', 18) + 28)}" height="32" rx="16" fill="none" stroke="${soft}" stroke-width="1.5"/>`);
+  out.push(printText_(68, F + 126, 'Zoom link provided upon registration', { size: 18, fill: white, bold: false }));
+  out.push(printText_(54, F + 166, 'Please sign up for all programs in advance.', { size: 17, fill: soft, bold: false, italic: true }));
+  const qr = 128;
+  const codes = [];
+  if (settings.allLinksUrl) codes.push([settings.allLinksUrl, 'All links']);
+  if (settings.appealUrl) codes.push([settings.appealUrl, settings.appealLabel || 'Donate']);
+  else if (settings.donateUrl) codes.push([settings.donateUrl, 'Donate']);
+  codes.forEach((c, i) => {
+    const x = 1040 - qr - (codes.length - 1 - i) * (qr + 26);
+    out.push(printQrSvg_(c[0], x, F + 16, qr, look.labelInk));
+    out.push(printText_(x + qr / 2, F + qr + 40, c[1], { size: 16, fill: white, anchor: 'middle' }));
+  });
+  return { body: out.join(''), notes };
+}
+
+/** The weekly flyer and its letter-paper version, each as a page and an overlay. */
+function printWeeklySvg_(plan, monday, site, settings) {
+  const L = PRINT_WEEKLY;
+  const look = printLook_(settings);
+  const built = printWeeklyBody_(plan, monday, site, settings, look);
+  const title = `New Horizons ${site} — ${printWeekRangeText_(monday)}`;
+  const scale = 816 / L.W;
+  const offset = (1056 - L.H * scale) / 2;
+  const letterLayer = `<g transform="translate(0 ${printNum_(offset)}) scale(${scale.toFixed(6)})">${built.body}</g>`;
+  const bgs = settings.backgrounds || {};
+  const flyer = printPagePair_(L.W, L.H, title, built.body, look, printBackgroundHref_(bgs.weekly, site, 'weekly'));
+  const letter = printPagePair_(816, 1056, title + ' (letter)', letterLayer, look, printBackgroundHref_(bgs.letter, site, 'letter'));
+  return { svg: flyer.page, overlay: flyer.overlay, letter: letter.page, letterOverlay: letter.overlay, notes: built.notes };
+}
+
+// ----------------------------------------------------------------------------
+// Phone slides for seniors — 1080 × 1350 portrait, one month as a set to swipe
+// (Max, Dec 13). Large solid text on a plain panel, plain words, and the
+// website and phone number on every slide, so each slide stands alone.
+// ----------------------------------------------------------------------------
+
+const PRINT_PHONE_SLIDES = {
+  W: 1080, H: 1350, top: 310, bottom: 1150, left: 80, titleX: 390, titleW: 610,
+  size: 34, pitch: 42, tagSize: 28, labelH: 78, blockGap: 10, maxPerPost: 20,
+  head: { h: 290, site: 44, title: 96, date: 64 }, // header height and sizes (text shrinks to fit the arch)
+  tail: 30, // the last row's space below its text, which may run into the panel's edge
+  ink: '#111111', red: '#c0201b', teal: '#1c4a44',
+  colors: {
+    Narberth: { band: '#f7bf6f', arch: '#ffe083', panel: '#fff9e8', ink: '#6b2e0e', rule: '#ead9b4' },
+    Ashbridge: { band: '#b8db96', arch: '#d5ebc8', panel: '#fbfff8', ink: '#304902', rule: '#cfdcc8' }
+  }
+};
+// Bracket tags in plain words; anything else in brackets is shown lower case.
+const PRINT_PHONE_TAGS = {
+  'open to all': 'open to all', waitlisting: 'waiting list only', 'current students only': 'current students',
+  'time change': 'new time', waitlist: 'waiting list'
+};
+const PRINT_PHONE_WORDS = [[/\bHealth Zoom\b/g, 'Health Talk'], [/ w\/ /g, ' with '], [/\s*&\s*/g, ' & ']];
+
+/** "10:30 AM", for times shown without the day's grid around them. */
+function printPhoneClock_(min) {
+  return `${printClock_(min)} ${min >= 720 ? 'PM' : 'AM'}`;
+}
+
+function printPhoneTitle_(item) {
+  if (item.closure) return item.title;
+  let t = item.red ? String(item.title).replace(/^No\s+/, '') : String(item.title);
+  t = t.replace(/\s*\(Week \d+\s*\/\s*\d+\)/gi, '');
+  let lead = '';
+  t = t.replace(/\[\s*OFFSITE\s*(?:@\s*([^\]]+))?\]\s*/i, (m, place) => {
+    lead = place ? `At ${place.trim()}: ` : 'Off site: ';
+    return '';
+  });
+  const notes = [];
+  t = t.replace(/\s*\[([^\]]+)\]\s*/g, (m, tag) => {
+    const k = tag.trim().toLowerCase();
+    notes.push(PRINT_PHONE_TAGS[k] || k);
+    return ' ';
+  });
+  PRINT_PHONE_WORDS.forEach(([re, to]) => { t = t.replace(re, to); });
+  t = lead + t.replace(/\s+/g, ' ').trim();
+  if (notes.length) t += ` (${notes.join(', ')})`;
+  return item.red ? `${t} is cancelled` : t;
+}
+
+/** One program as rows to draw, with its height. */
+function printPhoneRow_(item) {
+  const S = PRINT_PHONE_SLIDES;
+  const lines = printWrap_(printPhoneTitle_(item), S.size, S.titleW);
+  const how = item.red ? '' : item.hybrid ? 'In person + Zoom' : item.zoom ? 'On Zoom' : '';
+  // Single calendar mode: the other site's programs say where they are.
+  const tag = item.at && !item.red ? `At ${item.at}${how ? `, ${how.charAt(0).toLowerCase()}${how.slice(1)}` : ''}` : how;
+  const time = item.allDay ? 'All day' : printItemTime_(item).replace('–', ' – ') +
+    (item.startMin >= 17 * 60 ? ' PM' : '');
+  return { time, lines, tag, red: item.red, h: 44 + lines.length * S.pitch + (tag ? 36 : 0) };
+}
+
+function printPhoneDayName_(day, long) {
+  const p = printParseDay_(day);
+  const wd = PRINT_WEEKDAYS[printWeekday_(day)];
+  return long ? `${wd}, ${PRINT_MONTHS[p.m - 1]} ${p.d}` : `${wd}, ${PRINT_MONTHS[p.m - 1].slice(0, 3)} ${p.d}`;
+}
+
+/** "Center Closed – Parking Lot Work" → "Parking Lot Work"; "" when no reason is given. */
+function printPhoneClosedReason_(text) {
+  return String(text).replace(/^\s*(?:the\s+)?cent(?:er|re)\s+(?:is\s+)?closed\b\s*(?:for\b|due to\b)?[\s–—:,-]*/i, '').trim();
+}
+
+/** The blocks of one day: [{ label, rows | closed, h }], split if a day can't fit one slide. */
+function printPhoneDayBlocks_(plan, day) {
+  const S = PRINT_PHONE_SLIDES;
+  const room = S.bottom - S.top;
+  const closed = plan.closed[day];
+  if (closed) {
+    const why = printPhoneClosedReason_(closed.text);
+    const lines = ['Closed'].concat(why ? printWrap_(why, 38, 900) : []);
+    return [{ day, days: [day], why, closed: lines, h: S.labelH + lines.length * 50 + 20 }];
+  }
+  const rows = (plan.days[day] || []).map(printPhoneRow_);
+  if (!rows.length) return [];
+  const blocks = [];
+  let cur = null;
+  rows.forEach(r => {
+    if (!cur || cur.h + r.h - S.tail > room) { cur = { day, days: [day], rows: [], h: S.labelH }; blocks.push(cur); }
+    cur.rows.push(r); cur.h += r.h;
+  });
+  blocks.forEach((b, i) => { b.part = blocks.length > 1 ? [i + 1, blocks.length] : null; });
+  return blocks;
+}
+
+/** Packs a month's days into slides, never mixing weeks. */
+function printPhoneDaySlides_(plan, y, m) {
+  const S = PRINT_PHONE_SLIDES;
+  const room = S.bottom - S.top;
+  const slides = [];
+  let cur = null, week = '';
+  for (let d = 1; d <= printDaysInMonth_(y, m); d++) {
+    const day = printDayKey_(y, m, d);
+    const wd = printWeekday_(day);
+    if (wd === 0 || wd === 6) continue;
+    printPhoneDayBlocks_(plan, day).forEach(block => {
+      const monday = printMondayOf_(day);
+      // Closed days in a row, for the same reason, share one block.
+      const prev = cur && monday === week ? cur.blocks[cur.blocks.length - 1] : null;
+      if (prev && prev.closed && block.closed && prev.why === block.why &&
+          printAddDays_(prev.days[prev.days.length - 1], 1) === day) {
+        prev.days.push(day);
+        return;
+      }
+      const add = cur ? S.blockGap + block.h : block.h;
+      if (!cur || monday !== week || block.part || cur.blocks[0].part || cur.h + add - S.tail > room) {
+        cur = { blocks: [], h: 0 }; slides.push(cur); week = monday;
+        cur.h = block.h;
+      } else cur.h += add;
+      cur.blocks.push(block);
+    });
+  }
+  return slides;
+}
+
+function printPhoneFrame_(site, title1, title2, page, total) {
+  const S = PRINT_PHONE_SLIDES, C = S.colors[site];
+  // Max, Dec 15: a larger header. The day is the headline and the date under
+  // it is nearly as big; each line shrinks to the arch's width at its height.
+  // The site name is in the footer band, larger.
+  const head = (y, text, size, fill, em, maxW) => {
+    const spaced = (s, e) => printTextWidth_(text, s) * 1.2 + (e || 0) * s * (String(text).length - 1);
+    const est = spaced(size, em);
+    const s = est > maxW ? size * maxW / est : size;
+    return printText_(540 + (em || 0) * s / 2, y, text,
+      { size: s, anchor: 'middle', fill, family: PRINT_HEADER_FONT, bold: false, spacing: em ? printNum_(em * s) : 0 });
+  };
+  const H = S.head.h;
+  return [
+    `<rect width="${S.W}" height="${S.H}" fill="${C.arch}"/>`,
+    `<rect width="${S.W}" height="${H}" fill="${C.band}"/>`,
+    `<path d="M0 ${H} C0 100 240 26 540 26 C840 26 1080 100 1080 ${H} Z" fill="${C.arch}"/>`,
+    head(180, title1, S.head.title, S.ink, 0.02, 860),
+    head(262, title2, S.head.date, C.ink, 0.02, 900),
+    `<rect x="40" y="${H + 10}" width="1000" height="${1160 - H - 10}" rx="22" fill="${C.panel}"/>`,
+    // Max, Dec 15: the site name moves down here, larger, as the slide's sign-off.
+    `<rect x="0" y="1172" width="${S.W}" height="178" fill="${S.teal}"/>`,
+    head(1230, `NEW HORIZONS · ${PRINT_SITE_INFO[site].upper}`, S.head.site, C.band, 0.06, 980),
+    printText_(540, 1280, `Full calendar: ${PRINT_WEBSITE.replace(/^www\./, '')}`, { size: 30, anchor: 'middle', fill: '#ffffff' }),
+    printText_(540, 1318, `Questions? Call ${PRINT_PHONE}`, { size: 30, anchor: 'middle', fill: '#ffffff' }),
+    printText_(1040, 1335, `${page} of ${total}`, { size: 22, anchor: 'end', fill: '#cfe3dc' })
+  ].join('');
+}
+
+function printPhoneDaySlideBody_(site, slide) {
+  const S = PRINT_PHONE_SLIDES, C = S.colors[site];
+  const out = [];
+  const single = slide.blocks.length === 1;
+  let y = S.top;
+  slide.blocks.forEach((b, i) => {
+    if (i) y += S.blockGap;
+    let label = printPhoneDayName_(b.day);
+    if (b.days.length > 1) {
+      const a = printParseDay_(b.days[0]), z = printParseDay_(b.days[b.days.length - 1]);
+      const join = b.days.length === 2 ? 'and' : 'to';
+      label = `${PRINT_WEEKDAYS[printWeekday_(b.days[0])]} ${join} ${PRINT_WEEKDAYS[printWeekday_(b.days[b.days.length - 1])]}, ` +
+        `${PRINT_MONTHS[a.m - 1].slice(0, 3)} ${a.d}${b.days.length === 2 ? ' and ' : '–'}${z.d}`;
+    }
+    if (single && b.rows) {
+      const n = b.rows.filter(r => !r.red).length;
+      if (n) label = `${n} program${n === 1 ? '' : 's'}`;
+    }
+    if (b.part && b.part[0] > 1) label += ', continued';
+    out.push(printText_(S.left, y + 52, label, { size: 44, fill: C.ink, family: PRINT_HEADER_FONT, bold: false }));
+    y += S.labelH;
+    if (b.closed) {
+      b.closed.forEach(ln => { out.push(printText_(S.left, y + 40, ln, { size: 38, fill: S.red })); y += 50; });
+      y += 20;
+      return;
+    }
+    b.rows.forEach(r => {
+      const col = r.red ? S.red : S.ink;
+      out.push(`<line x1="${S.left}" x2="1000" y1="${printNum_(y)}" y2="${printNum_(y)}" stroke="${C.rule}" stroke-width="2"/>`);
+      out.push(printText_(S.left, y + 40, r.time, { size: S.size, fill: col }));
+      r.lines.forEach((ln, k) => out.push(printText_(S.titleX, y + 40 + k * S.pitch, ln, { size: S.size, fill: col })));
+      if (r.tag) out.push(printText_(S.titleX, y + 40 + r.lines.length * S.pitch, r.tag, { size: S.tagSize, fill: S.teal }));
+      y += r.h;
+    });
+  });
+  return out.join('');
+}
+
+function printPhoneSlideTitles_(slide) {
+  const days = [];
+  slide.blocks.forEach(b => b.days.forEach(d => { if (days.indexOf(d) < 0) days.push(d); }));
+  const a = printParseDay_(days[0]), z = printParseDay_(days[days.length - 1]);
+  const wd = k => PRINT_WEEKDAYS[printWeekday_(k)].toUpperCase();
+  const month = PRINT_MONTHS[a.m - 1];
+  if (days.length === 1) {
+    const part = slide.blocks[0].part;
+    return [wd(days[0]), `${month} ${a.d}${part ? ` (${part[0]} of ${part[1]})` : ''}`];
+  }
+  if (days.length === 2) return [`${wd(days[0])} + ${wd(days[1])}`, `${month} ${a.d} and ${z.d}`];
+  return [`${wd(days[0])} TO ${wd(days[days.length - 1])}`, `${month} ${a.d} to ${z.d}`];
+}
+
+/** The cover: closed days, weekend and evening events, and cancellations. */
+function printPhoneCoverBody_(plan, y, m, site) {
+  const S = PRINT_PHONE_SLIDES, C = S.colors[site];
+  const first = printDayKey_(y, m, 1), last = printDayKey_(y, m, printDaysInMonth_(y, m));
+  const inMonth = k => k >= first && k <= last;
+  const reason = printPhoneClosedReason_;
+  const sections = [];
+
+  const closedDays = Object.keys(plan.closed).filter(inMonth).sort();
+  const runs = [];
+  closedDays.forEach(day => {
+    const why = reason(plan.closed[day].text);
+    const prev = runs[runs.length - 1];
+    let next = prev && printAddDays_(prev.to, 1);
+    while (next && (printWeekday_(next) === 0 || printWeekday_(next) === 6)) next = printAddDays_(next, 1);
+    if (prev && next === day && prev.why === why) prev.to = day;
+    else runs.push({ from: day, to: day, why });
+  });
+  // Single calendar mode: days when only the other site is closed.
+  const siteOnly = [];
+  Object.keys(plan.days).filter(inMonth).sort().forEach(day => plan.days[day].forEach(it => {
+    if (it.closure) siteOnly.push({ text: `${printPhoneDayName_(day, true)}: ${it.cal} only${it.why ? ` (${it.why})` : ''}`, fill: S.red });
+  }));
+  if (runs.length || siteOnly.length) {
+    sections.push({ head: 'Closures', lines: runs.map(r => ({
+      text: `${printPhoneDayName_(r.from, true)}${r.to !== r.from ? ` to ${printPhoneDayName_(r.to, true)}` : ''}${r.why ? ` (${r.why})` : ''}`,
+      fill: S.red
+    })).concat(siteOnly) });
+  }
+
+  const special = plan.weekend.filter(it => inMonth(it.day) && !it.red);
+  Object.keys(plan.days).filter(inMonth).forEach(day => plan.days[day].forEach(it => {
+    if (!it.red && !it.allDay && it.startMin >= 17 * 60) special.push(it);
+  }));
+  special.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : a.startMin - b.startMin));
+  if (special.length) {
+    const lines = [];
+    special.forEach((it, i) => {
+      if (i) lines.push({ text: '', gap: true });
+      const when = it.allDay ? '' : `, ${printPhoneClock_(it.startMin)} – ${printPhoneClock_(it.endMin)}`;
+      lines.push({ text: `${printPhoneDayName_(it.day)}${when}`, fill: S.ink });
+      lines.push({ text: printPhoneTitle_(it) + (it.at ? ` (at ${it.at})` : ''), fill: S.ink });
+    });
+    sections.push({ head: 'Special events', lines });
+  }
+
+  // One line per program: "Glee Club: Dec 10 and 17".
+  const byProgram = {}, order = [];
+  Object.keys(plan.days).filter(inMonth).sort().forEach(day => plan.days[day].forEach(it => {
+    if (!it.red || it.closure) return;
+    const name = printPhoneTitle_(it).replace(/ is cancelled$/, '') + (it.at ? ` at ${it.at}` : '');
+    if (!byProgram[name]) { byProgram[name] = []; order.push(name); }
+    byProgram[name].push(printParseDay_(day).d);
+  }));
+  const mon = PRINT_MONTHS[m - 1].slice(0, 3);
+  const dayList = ds => ds.length === 1 ? `${ds[0]}` : `${ds.slice(0, -1).join(', ')} and ${ds[ds.length - 1]}`;
+  if (order.length) {
+    sections.push({ head: 'Cancelled', lines: order.map(n => ({ text: `${n}: ${mon} ${dayList(byProgram[n])}`, fill: S.red })) });
+  }
+
+  if (!sections.length) sections.push({ head: 'All programs as usual', lines: [] });
+
+  // Lay out, wrapping long lines; if the cover runs out of room, the rest of a
+  // list becomes "and N more" (each day's slide still shows them).
+  const out = [];
+  let yy = S.top + 50;
+  const tipY = S.bottom - 10;
+  const room = tipY - 58;
+  sections.forEach(sec => {
+    if (yy + 58 + 48 > room) return;
+    out.push(printText_(S.left, yy, sec.head, { size: 44, fill: C.ink, family: PRINT_HEADER_FONT, bold: false }));
+    yy += 58;
+    for (let i = 0; i < sec.lines.length; i++) {
+      const ln = sec.lines[i];
+      if (ln.gap) { yy += 30; continue; }
+      const wrapped = printWrap_(ln.text, 36, 920);
+      const rest = sec.lines.slice(i + 1).some(l => !l.gap);
+      if (yy + wrapped.length * 48 + (rest ? 48 : 0) > room) {
+        const left = sec.lines.slice(i).filter(l => !l.gap).length;
+        out.push(printText_(S.left, yy, `and ${left} more (see each day)`, { size: 36, fill: S.ink }));
+        yy += 48;
+        break;
+      }
+      wrapped.forEach(w => { out.push(printText_(S.left, yy, w, { size: 36, fill: ln.fill })); yy += 48; });
+    }
+    yy += 14;
+  });
+  out.push(printText_(S.left, tipY, 'Swipe to see each day.', { size: 34, fill: S.teal }));
+  return out.join('');
+}
+
+/**
+ * Pure: a month's phone slides for one site, [{ svg }], cover first.
+ * notes lists anything staff should look at (too many slides for one post).
+ */
+function printPhoneSlides_(plan, y, m, site) {
+  const S = PRINT_PHONE_SLIDES;
+  const days = printPhoneDaySlides_(plan, y, m);
+  const total = days.length + 1;
+  const name = `New Horizons ${site} — ${PRINT_MONTHS[m - 1]} ${y}`;
+  const slides = [];
+  slides.push(printSvgDocument_(S.W, S.H, `${name}, phone slide 1 of ${total}`,
+    printPhoneFrame_(site, `${PRINT_MONTHS[m - 1].toUpperCase()} ${y}`, 'What to know this month', 1, total) +
+    printPhoneCoverBody_(plan, y, m, site)));
+  days.forEach((slide, i) => {
+    const [t1, t2] = printPhoneSlideTitles_(slide);
+    slides.push(printSvgDocument_(S.W, S.H, `${name}, phone slide ${i + 2} of ${total}`,
+      printPhoneFrame_(site, t1, t2, i + 2, total) + printPhoneDaySlideBody_(site, slide)));
+  });
+  const notes = total > S.maxPerPost
+    ? [{ day: printDayKey_(y, m, 1), why: `${total} phone slides, more than one post holds (${S.maxPerPost}); the page splits them into posts` }]
+    : [];
+  return { slides, notes };
+}
+
+// ----------------------------------------------------------------------------
+// Building every file
+// ----------------------------------------------------------------------------
+
+/** The weeks the flyer covers: this week (next week from Saturday on) and the one after. */
+function printFlyerWeeks_(todayKey) {
+  const wd = printWeekday_(todayKey);
+  const first = wd === 0 || wd === 6 ? printAddDays_(printMondayOf_(todayKey), 7) : printMondayOf_(todayKey);
+  return [first, printAddDays_(first, 7)];
+}
+
+/**
+ * Pure: every printed file for `events` as of `todayKey`.
+ * Returns { files: [{ name, content, kind }], manifest }.
+ */
+function printBuildScheduleFiles_(events, todayKey, settingsIn) {
+  const settings = Object.assign({}, PRINT_SCHEDULES_DEFAULTS, settingsIn || {});
+  const t = printParseDay_(todayKey);
+  const months = [[t.y, t.m], t.m === 12 ? [t.y + 1, 1] : [t.y, t.m + 1]];
+  const weeks = printFlyerWeeks_(todayKey);
+  const from = printDayKey_(months[0][0], months[0][1], 1) < weeks[0] ? printDayKey_(months[0][0], months[0][1], 1) : weeks[0];
+  const lastMonthEnd = printDayKey_(months[1][0], months[1][1], printDaysInMonth_(months[1][0], months[1][1]));
+  const lastWeekEnd = printAddDays_(weeks[1], 6);
+  const to = lastMonthEnd > lastWeekEnd ? lastMonthEnd : lastWeekEnd;
+  const single = PRINT_SITE_INFO[settings.singleCalendar] ? settings.singleCalendar : '';
+  const sites = single ? [single] : (settings.sites || []).filter(s => PRINT_SITE_INFO[s]);
+  const weeklySites = single ? [single] : (settings.weeklySites || ['Ashbridge']).filter(s => PRINT_SITE_INFO[s]);
+  const planFor = (site, mode) => single ? printMergedPlan_(events, site, from, to, mode) : printSitePlan_(events, site, from, to, mode);
+
+  const files = [];
+  const manifest = {
+    builtAt: new Date().toISOString(), today: todayKey, months: [], weeks: [],
+    closures: [], held: [], checks: [], dropped: [], tight: [], links: {}, single,
+    backgrounds: Object.assign({}, settings.backgrounds || {})
+  };
+  const seen = {};
+  const once = (list, entry) => {
+    const k = JSON.stringify(entry);
+    if (!seen[k]) { seen[k] = true; list.push(entry); }
+  };
+
+  sites.forEach(site => {
+    const plan = planFor(site, 'monthly');
+    // The phone slides spell titles out, as the weekly flyer does.
+    const phonePlan = planFor(site, 'weekly');
+    Object.keys(plan.closed).sort().forEach(day => once(manifest.closures, Object.assign({ day, site }, plan.closed[day])));
+    plan.held.forEach(h => once(manifest.held, { day: h.day, site, title: h.title }));
+    plan.checks.forEach(c => once(manifest.checks, { day: c.day, site, title: c.title, why: c.why }));
+    plan.dropped.forEach(d => once(manifest.dropped, { day: d.day, site, title: d.raw }));
+    months.forEach(([y, m]) => {
+      const monthKey = printDayKey_(y, m, 1).slice(0, 7);
+      let entry = manifest.months.filter(e => e.month === monthKey)[0];
+      if (!entry) {
+        entry = { month: monthKey, label: `${PRINT_MONTHS[m - 1]} ${y}`, sites: {} };
+        manifest.months.push(entry);
+      }
+      entry.sites[site] = {};
+      ['full', 'compact'].forEach(layout => {
+        const name = `monthly-${PRINT_SITE_INFO[site].slug}-${monthKey}${layout === 'compact' ? '-compact' : ''}.svg`;
+        const built = printMonthlySvg_(plan, y, m, site, settings, layout);
+        const overlayName = name.replace(/\.svg$/, '-overlay.svg');
+        files.push({ name, content: built.svg, kind: 'monthly' });
+        files.push({ name: overlayName, content: built.overlay, kind: 'overlay' });
+        entry.sites[site][layout] = name;
+        entry.sites[site][layout + 'Overlay'] = overlayName;
+        built.notes.forEach(n => once(manifest.tight, { day: n.day, site, layout, why: n.why }));
+      });
+      const phone = printPhoneSlides_(phonePlan, y, m, site);
+      entry.sites[site].phone = phone.slides.map((svg, i) => {
+        const name = `phone-${PRINT_SITE_INFO[site].slug}-${monthKey}-${('0' + (i + 1)).slice(-2)}.svg`;
+        files.push({ name, content: svg, kind: 'phone' });
+        return name;
+      });
+      phone.notes.forEach(n => once(manifest.tight, { day: n.day, site, layout: 'phone', why: n.why }));
+    });
+    // Fixed names for the website (Max, Dec 15): these files keep the same
+    // address every month, so a picture linked from the website always shows
+    // the newest calendar. "this-month" moves on when the month does.
+    const slug = PRINT_SITE_INFO[site].slug;
+    manifest.links[site] = {};
+    [['thisMonth', 'this-month', months[0]], ['nextMonth', 'next-month', months[1]]].forEach(([key, tag, [y, m]]) => {
+      const monthKey = printDayKey_(y, m, 1).slice(0, 7);
+      const entry = manifest.months.filter(e => e.month === monthKey)[0];
+      const source = files.filter(f => f.name === entry.sites[site].full)[0];
+      const name = `monthly-${slug}-${tag}.svg`;
+      files.push({ name, content: source.content, kind: 'monthly' });
+      manifest.links[site][key] = { file: name, label: entry.label };
+      // Single calendar mode: the other site's website links show the shared
+      // calendar too, so a picture already on the website keeps working.
+      if (single) {
+        Object.keys(PRINT_SITE_INFO).filter(s => s !== site).forEach(o => {
+          const alias = `monthly-${PRINT_SITE_INFO[o].slug}-${tag}.svg`;
+          files.push({ name: alias, content: source.content, kind: 'monthly' });
+          manifest.links[o] = manifest.links[o] || {};
+          manifest.links[o][key] = { file: alias, label: `${entry.label} (shared with ${site})` };
+        });
+      }
+    });
+  });
+
+  weeklySites.forEach(site => {
+    const plan = planFor(site, 'weekly');
+    weeks.forEach(monday => {
+      let entry = manifest.weeks.filter(e => e.monday === monday)[0];
+      if (!entry) {
+        entry = { monday, label: printWeekRangeText_(monday), sites: {} };
+        manifest.weeks.push(entry);
+      }
+      const base = `weekly-${PRINT_SITE_INFO[site].slug}-${monday}`;
+      const built = printWeeklySvg_(plan, monday, site, settings);
+      files.push({ name: `${base}.svg`, content: built.svg, kind: 'weekly' });
+      files.push({ name: `${base}-letter.svg`, content: built.letter, kind: 'weekly' });
+      files.push({ name: `${base}-overlay.svg`, content: built.overlay, kind: 'overlay' });
+      files.push({ name: `${base}-letter-overlay.svg`, content: built.letterOverlay, kind: 'overlay' });
+      entry.sites[site] = {
+        square: `${base}.svg`, letter: `${base}-letter.svg`,
+        squareOverlay: `${base}-overlay.svg`, letterOverlay: `${base}-letter-overlay.svg`
+      };
+      built.notes.forEach(n => once(manifest.tight, { day: n.day, site, layout: 'weekly', why: n.why }));
+    });
+  });
+
+  files.push({ name: 'print.json', content: JSON.stringify(manifest, null, 1), kind: 'manifest' });
+  files.push({ name: 'index.html', content: printGalleryHtml_(manifest), kind: 'page' });
+  return { files, manifest };
+}
+
+/** The page staff print from. Static; it reads print.json only for the time and notes. */
+function printGalleryHtml_(manifest) {
+  const card = (label, svg, w, h, overlay) => {
+    const base = svg.replace(/\.svg$/, '');
+    const layer = overlay ? `<a href="${printEsc_(overlay)}" download title="Text, grid and labels only, see-through">Overlay</a>` : '';
+    return `<figure><a href="${printEsc_(svg)}" target="_blank" rel="noopener"><img src="${printEsc_(svg)}" alt="${printEsc_(label)}" width="${w}" height="${h}" loading="lazy"></a>` +
+      `<figcaption>${printEsc_(label)}<span class="dl"><a href="${printEsc_(svg)}" download>SVG</a>${layer}` +
+      `<a class="opt" data-src="${printEsc_(base)}.pdf" href="${printEsc_(base)}.pdf" download hidden>PDF</a>` +
+      `<a class="opt" data-src="${printEsc_(base)}.png" href="${printEsc_(base)}.png" download hidden>PNG</a></span></figcaption></figure>`;
+  };
+  // "Ready to post": one big button per picture, saved under a plain name
+  // (site, week or month) so it is easy to find in the phone's photos.
+  const post = [];
+  const postButton = (label, svg, fileLabel) => {
+    const png = svg.replace(/\.svg$/, '.png');
+    return `<a class="post opt" data-src="${printEsc_(png)}" href="${printEsc_(png)}" download="${printEsc_(fileLabel)}.png" hidden>` +
+      `<img src="${printEsc_(svg)}" alt="" loading="lazy"><span>${printEsc_(label)}</span></a>`;
+  };
+  manifest.weeks.forEach(entry => Object.keys(entry.sites).forEach(site => {
+    post.push(postButton(`${site} · ${entry.label}`, entry.sites[site].square,
+      `NHSC ${site} ${entry.label.replace(/,/g, '')}`));
+  }));
+  manifest.months.forEach(entry => Object.keys(entry.sites).forEach(site => {
+    post.push(postButton(`${site} · ${entry.label} calendar`, entry.sites[site].full, `NHSC ${site} ${entry.label} calendar`));
+  }));
+  const sections = [];
+  const phoneSets = [];
+  manifest.months.forEach(entry => Object.keys(entry.sites).forEach(site => {
+    const slides = entry.sites[site].phone || [];
+    if (!slides.length) return;
+    const buttons = slides.map((svg, i) => postButton(`${i + 1} of ${slides.length}`, svg,
+      `NHSC ${site} ${entry.label} phone ${('0' + (i + 1)).slice(-2)}`));
+    // A post holds at most PRINT_PHONE_SLIDES.maxPerPost pictures.
+    const per = PRINT_PHONE_SLIDES.maxPerPost;
+    for (let i = 0; i < buttons.length; i += per) {
+      const part = buttons.length > per ? ` · post ${i / per + 1} of ${Math.ceil(buttons.length / per)}` : '';
+      phoneSets.push(`<h3>${printEsc_(site)} · ${printEsc_(entry.label)}${part}</h3><div class="posts">${buttons.slice(i, i + per).join('')}</div>`);
+    }
+  }));
+  const linkRows = [];
+  Object.keys(manifest.links || {}).forEach(site => {
+    const l = manifest.links[site];
+    ['thisMonth', 'nextMonth'].forEach(key => {
+      if (!l[key]) return;
+      const base = l[key].file.replace(/\.svg$/, '');
+      const what = key === 'thisMonth' ? 'This month' : 'Next month';
+      linkRows.push(`<div class="link"><strong>${printEsc_(site)} · ${what}</strong> <span class="meta">(now ${printEsc_(l[key].label)})</span>` +
+        `<code class="abs" data-png="${printEsc_(base)}.png" data-pdf="${printEsc_(base)}.pdf" data-alt="New Horizons ${printEsc_(site)} calendar"></code>` +
+        `<button type="button" class="copy">Copy website code</button></div>`);
+    });
+  });
+  if (linkRows.length) {
+    sections.push('<h2>For the website</h2><p class="meta">These addresses never change; the picture behind them updates by itself when the calendars change. ' +
+      'Paste the code into a Squarespace Code block once, and the page always shows the newest calendar (tap it for the PDF).</p>' + linkRows.join(''));
+  }
+  if (post.length) {
+    sections.push('<h2>Ready to post</h2><p class="meta" id="postnote">Tap a picture to save it. The pictures appear here a few minutes after the calendars change.</p>' +
+      `<div class="posts">${post.join('')}</div>`);
+  }
+  if (phoneSets.length) {
+    sections.push('<h2>Phone slides, large print</h2><p class="meta">One month per set, cover first: save them in order and post them together so people can swipe.</p>' +
+      phoneSets.join(''));
+  }
+  manifest.months.forEach(entry => {
+    const cards = [];
+    Object.keys(entry.sites).forEach(site => {
+      const s = entry.sites[site];
+      cards.push(card(`${site} — ${entry.label}`, s.full, 330, 255, s.fullOverlay));
+      cards.push(card(`${site} — ${entry.label} (compact)`, s.compact, 330, 255, s.compactOverlay));
+    });
+    sections.push(`<h2>${printEsc_(entry.label)} monthly calendar</h2><div class="grid">${cards.join('')}</div>`);
+  });
+  manifest.weeks.forEach(entry => {
+    const cards = [];
+    Object.keys(entry.sites).forEach(site => {
+      const s = entry.sites[site];
+      cards.push(card(`${site} — ${entry.label} (social, 1080×1350)`, s.square, 264, 330, s.squareOverlay));
+      cards.push(card(`${site} — ${entry.label} (letter)`, s.letter, 255, 330, s.letterOverlay));
+    });
+    sections.push(`<h2>${printEsc_(entry.label)}</h2><div class="grid">${cards.join('')}</div>`);
+  });
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>New Horizons printed schedules</title>
+<style>
+body{font-family:Arial,Helvetica,sans-serif;margin:0;padding:24px;background:#f7f2e8;color:#1c3d3b}
+h1{margin:0 0 4px;font-size:26px}h2{font-size:19px;margin:28px 0 10px}h3{font-size:16px;margin:16px 0 8px}
+.meta{color:#4b6461;font-size:14px;margin:0}
+.grid{display:flex;flex-wrap:wrap;gap:18px}
+figure{margin:0;background:#fff;border-radius:10px;padding:10px;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+figure img{display:block;max-width:100%;height:auto;border:1px solid #e2ddd2}
+figcaption{font-size:13px;margin-top:8px;max-width:330px}
+.dl{display:block;margin-top:4px}.dl a{margin-right:12px;color:#1c4a44;font-weight:bold}
+.posts{display:flex;flex-wrap:wrap;gap:14px}
+a.post{display:block;width:160px;background:#1c4a44;color:#fff;text-decoration:none;border-radius:12px;padding:8px;font-size:14px;font-weight:bold}
+a.post img{display:block;width:100%;height:auto;border-radius:6px;background:#fff;margin-bottom:6px}
+a.post span::before{content:"⬇ "}
+.link{background:#fff;border-radius:10px;padding:10px 14px;margin:8px 0;font-size:14px}
+.link code{display:block;margin:6px 0;font-size:12px;word-break:break-all;color:#1c4a44}
+.copy{background:#1c4a44;color:#fff;border:0;border-radius:8px;padding:6px 12px;font-weight:bold;cursor:pointer}
+#notes{font-size:14px;background:#fff;border-radius:10px;padding:10px 14px;margin-top:14px}
+#notes:empty{display:none}#notes li{margin:2px 0}
+</style></head><body>
+<h1>New Horizons printed schedules</h1>
+<p class="meta">Built from the Narberth, Ashbridge and Zoom calendars. <span id="built"></span></p>
+<p class="meta">Each page is printed on its background from backgrounds/ (or on white). Overlay is the text, grid and labels alone, see-through, to place on any design.</p>
+<div id="notes"></div>
+${sections.join('\n')}
+<script>
+(function () {
+  document.querySelectorAll('code.abs').forEach(function (c) {
+    var png = new URL(c.getAttribute('data-png'), location.href).href;
+    var pdf = new URL(c.getAttribute('data-pdf'), location.href).href;
+    var alt = c.getAttribute('data-alt').replace(/"/g, '');
+    c.textContent = '<a href="' + pdf + '"><img src="' + png + '" alt="' + alt + '" style="width:100%;height:auto"></a>';
+    c.parentNode.querySelector('.copy').addEventListener('click', function (e) {
+      navigator.clipboard.writeText(c.textContent).then(function () { e.target.textContent = 'Copied'; });
+    });
+  });
+  document.querySelectorAll('a.opt').forEach(function (a) {
+    fetch(a.getAttribute('data-src'), { method: 'HEAD', cache: 'no-store' })
+      .then(function (r) { if (r.ok) a.hidden = false; }).catch(function () {});
+  });
+  fetch('print.json', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (m) {
+    var built = document.getElementById('built');
+    if (m.builtAt) built.textContent = 'Updated ' + new Date(m.builtAt).toLocaleString();
+    var items = [];
+    function add(list, text) { (list || []).forEach(function (x) { items.push(text(x)); }); }
+    add(m.checks, function (x) { return x.day + ' ' + x.site + ': check the title "' + x.title + '"'; });
+    add(m.held, function (x) { return x.day + ' ' + x.site + ': not printed, marked tentative: "' + x.title + '"'; });
+    add(m.dropped, function (x) { return x.day + ' ' + x.site + ': on a closed day, not printed: "' + x.title + '"'; });
+    add(m.tight, function (x) { return x.day + ' ' + x.site + ' (' + x.layout + '): ' + x.why; });
+    if (!items.length) return;
+    var box = document.getElementById('notes');
+    var h = document.createElement('strong'); h.textContent = 'For staff to check'; box.appendChild(h);
+    var ul = document.createElement('ul');
+    items.forEach(function (t) { var li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+    box.appendChild(ul);
+  }).catch(function () {});
+})();
+</script>
+</body></html>
+`;
+}
+
+// ----------------------------------------------------------------------------
+// Reading the calendars (titles, times, all-day flags, locations — nothing else)
+// ----------------------------------------------------------------------------
+
+function printReadCalendarEvents_(fromKey, toKeyExclusive) {
+  const tz = TIMEZONE;
+  const from = Utilities.parseDate(`${fromKey} 00:00`, tz, 'yyyy-MM-dd HH:mm');
+  const to = Utilities.parseDate(`${toKeyExclusive} 00:00`, tz, 'yyyy-MM-dd HH:mm');
+  const out = [];
+  Object.keys(CALENDAR_MAP).forEach(id => {
+    const name = CALENDAR_MAP[id];
+    const cal = CalendarApp.getCalendarById(id);
+    if (!cal) throw new Error(`calendar ${name} is not reachable`);
+    cal.getEvents(from, to).forEach(ev => {
+      const title = String(ev.getTitle() || '');
+      let location = '';
+      try { location = String(ev.getLocation() || ''); } catch (err) { location = ''; }
+      if (ev.isAllDayEvent()) {
+        out.push({
+          cal: name, allDay: true, title, location,
+          day: Utilities.formatDate(ev.getAllDayStartDate(), tz, 'yyyy-MM-dd'),
+          endDay: Utilities.formatDate(ev.getAllDayEndDate(), tz, 'yyyy-MM-dd')
+        });
+        return;
+      }
+      const start = ev.getStartTime(), end = ev.getEndTime();
+      const day = Utilities.formatDate(start, tz, 'yyyy-MM-dd');
+      const mins = d => { const p = Utilities.formatDate(d, tz, 'H:mm').split(':'); return Number(p[0]) * 60 + Number(p[1]); };
+      const endMin = Utilities.formatDate(end, tz, 'yyyy-MM-dd') === day ? mins(end) : 24 * 60;
+      out.push({ cal: name, allDay: false, title, location, day, endDay: day, startMin: mins(start), endMin });
+    });
+  });
+  return out;
+}
+
+/**
+ * The files to publish this run, for 99zu: [] unless turned on, and [] between
+ * hourly rebuilds (the publisher's digests already skip unchanged files; this
+ * also skips the calendar reads). Never throws.
+ */
+function buildPrintScheduleFilesForPublish_(options) {
+  const opts = options || {};
+  try {
+    const settings = readPrintSchedulesSettings_();
+    if (!settings.enabled) return [];
+    const props = PropertiesService.getScriptProperties();
+    const last = Number(props.getProperty(PRINT_SCHEDULES_BUILT_PROP_KEY) || 0);
+    if (!opts.force && Date.now() - last < PRINT_SCHEDULES_REBUILD_MS) return [];
+    const today = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
+    const t = printParseDay_(today);
+    const from = printAddDays_(printDayKey_(t.y, t.m, 1), -7);
+    const to = printDayKey_(t.m >= 11 ? t.y + 1 : t.y, ((t.m + 1) % 12) + 1, 8);
+    const events = printReadCalendarEvents_(from, to);
+    const built = printBuildScheduleFiles_(events, today, settings);
+    props.setProperty(PRINT_SCHEDULES_BUILT_PROP_KEY, String(Date.now()));
+    return built.files.map(file => ({
+      name: `${PRINT_SCHEDULES_FOLDER}/${file.name}`,
+      content: file.content,
+      hashSource: file.kind === 'manifest' ? publicPagesStableJson_(JSON.parse(file.content)) : file.content,
+      heartbeat: false
+    }));
+  } catch (err) {
+    log(`Printed schedules: not built this run (${String(err).slice(0, 160)}).`);
+    return [];
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Admin ▸ Sign-In & Door ▸ Printed Schedules on GitHub Pages…
+// ----------------------------------------------------------------------------
+
+function describePrintSchedulesStatus_() {
+  const s = readPrintSchedulesSettings_();
+  const pages = readPublicPagesSettings_();
+  const where = pages ? `${publicPagesBaseUrl_(pages)}${PRINT_SCHEDULES_FOLDER}/` : '(set up Public Pages on GitHub Pages first)';
+  return `Printed schedules are ${s.enabled ? 'ON' : 'OFF'}.\nGallery: ${where}\n` +
+    `All-links QR: ${s.allLinksUrl || '(none)'}\nDonate QR: ${s.donateUrl || '(none)'}\n` +
+    `Weekly flyer QR: ${s.appealUrl || '(none)'}${s.appealUrl ? ` (${s.appealLabel})` : ''}\n` +
+    `Single calendar mode: ${s.singleCalendar ? `ON (both sites on the ${s.singleCalendar} calendar)` : 'OFF (one calendar per site)'}`;
+}
+
+/** Saves the settings. Returns { ok, message }. */
+function savePrintSchedulesSettings_(input) {
+  const current = readPrintSchedulesSettings_();
+  const next = Object.assign({}, current);
+  if (typeof input.enabled === 'boolean') next.enabled = input.enabled;
+  const bad = [];
+  ['allLinksUrl', 'donateUrl', 'appealUrl'].forEach(k => {
+    if (input[k] === undefined) return;
+    const v = String(input[k]).trim();
+    if (v === '-' ) next[k] = '';
+    else if (v === '') return;
+    else if (/^https:\/\/[^\s"<>]+$/.test(v)) next[k] = v;
+    else bad.push(k);
+  });
+  if (input.appealLabel) next.appealLabel = String(input.appealLabel).trim().slice(0, 30);
+  if (input.backgrounds && typeof input.backgrounds === 'object') {
+    next.backgrounds = Object.assign({}, current.backgrounds);
+    PRINT_BACKGROUND_KEYS.forEach(k => {
+      if (input.backgrounds[k] === undefined) return;
+      const v = String(input.backgrounds[k]).trim();
+      if (v === '-') next.backgrounds[k] = '';
+      else if (printBackgroundOk_(v)) next.backgrounds[k] = v;
+      else if (v) bad.push(k);
+    });
+  }
+  if (input.overlay && typeof input.overlay === 'object') next.overlay = input.overlay;
+  if (input.singleCalendar !== undefined) {
+    const v = String(input.singleCalendar || '');
+    if (v && !PRINT_SITE_INFO[v]) bad.push('singleCalendar');
+    else next.singleCalendar = v;
+  }
+  if (bad.length) return { ok: false, message: 'Links must start with https://, and a background must be a file name ending .png, .jpg or .svg (or an https link). Nothing was saved.' };
+  PropertiesService.getScriptProperties().setProperty(PRINT_SCHEDULES_SETTINGS_PROP_KEY, JSON.stringify(next));
+  PropertiesService.getScriptProperties().deleteProperty(PRINT_SCHEDULES_BUILT_PROP_KEY);
+  return { ok: true, message: `Saved.\n\n${describePrintSchedulesStatus_()}` };
+}
+
+function setUpPrintSchedules() {
+  if (!requireAuthorizedAdmin('Set Up Printed Schedules')) return;
+  const ui = SpreadsheetApp.getUi();
+  const title = 'Printed schedules';
+  const ask = (step, text) => {
+    const answer = ui.prompt(`${title} (${step} of 3)`, text, ui.ButtonSet.OK_CANCEL);
+    return answer.getSelectedButton() === ui.Button.OK ? String(answer.getResponseText() || '').trim() : null;
+  };
+  const onOff = ask(1, `${describePrintSchedulesStatus_()}\n\nType ON to build and publish the monthly calendars and weekly flyers ` +
+    'every hour, OFF to stop, or leave blank to keep it as it is.');
+  if (onOff === null) return;
+  const links = ask(2, 'Optional: new QR links, one per line, as\n  links https://…\n  donate https://…\n  flyer https://… Label\n' +
+    'Use - in place of a link to remove that code. Leave blank to keep them.');
+  if (links === null) return;
+  const backs = ask(3, 'Optional: background art, one per line, as\n  monthly ashbridge-month.png\n  weekly flyer-{site}.png\n  letter letter.png\n' +
+    'Put the files in the Pages repo under print/backgrounds/ (or give an https link). {site} becomes narberth or ashbridge; ' +
+    '{layout} becomes full or compact. Sizes: monthly 1056×816, weekly 1080×1350, letter 816×1056. Use - to remove one. Leave blank to keep them.');
+  if (backs === null) return;
+  const input = {};
+  backs.split(/\n+/).forEach(line => {
+    const m = /^\s*(monthly|weekly|letter)\s+(\S+)\s*$/i.exec(line);
+    if (!m) return;
+    input.backgrounds = input.backgrounds || {};
+    input.backgrounds[m[1].toLowerCase()] = m[2];
+  });
+  if (/^on$/i.test(onOff)) input.enabled = true;
+  if (/^off$/i.test(onOff)) input.enabled = false;
+  links.split(/\n+/).forEach(line => {
+    const m = /^\s*(links|donate|flyer)\s+(\S+)\s*(.*)$/i.exec(line);
+    if (!m) return;
+    const key = { links: 'allLinksUrl', donate: 'donateUrl', flyer: 'appealUrl' }[m[1].toLowerCase()];
+    input[key] = m[2];
+    if (key === 'appealUrl' && m[3]) input.appealLabel = m[3];
+  });
+  const done = savePrintSchedulesSettings_(input);
+  ui.alert(title, done.message, ui.ButtonSet.OK);
+  if (done.ok && input.enabled === true && readPublicPagesSettings_()) {
+    const result = publishPublicPagesToGitHub_(buildScheduleSnapshot_(), { printForce: true });
+    ui.alert(title, result && result.ok ? 'Published.' : `Not published yet (${(result && (result.reason || (result.failed[0] || {}).error)) || 'unknown'}). It will try again within the hour.`, ui.ButtonSet.OK);
+  }
+}
+
+/**
+ * Menu: turn single calendar mode on or off (Max, Dec 15). On, both sites'
+ * programs go on one site's monthly calendar, phone slides and weekly flyer,
+ * with the other site's lines labeled "@ Narberth" (or "@ Ashbridge").
+ */
+function toggleSingleCalendarMode() {
+  if (!requireAuthorizedAdmin('Single Calendar Mode')) return;
+  const ui = SpreadsheetApp.getUi();
+  const title = 'Single calendar mode';
+  const now = readPrintSchedulesSettings_().singleCalendar;
+  const answer = ui.prompt(title,
+    `Now: ${now ? `ON, both sites on the ${now} calendar` : 'OFF, one calendar per site'}.\n\n` +
+    'Type ASHBRIDGE to put Narberth programs on the Ashbridge calendar, NARBERTH to put Ashbridge programs ' +
+    'on the Narberth calendar, or OFF for one calendar per site.', ui.ButtonSet.OK_CANCEL);
+  if (answer.getSelectedButton() !== ui.Button.OK) return;
+  const text = String(answer.getResponseText() || '').trim().toLowerCase();
+  const pick = text === 'off' ? '' : Object.keys(PRINT_SITE_INFO).filter(s => s.toLowerCase() === text)[0];
+  if (pick === undefined) { ui.alert(title, 'Type ASHBRIDGE, NARBERTH or OFF. Nothing changed.', ui.ButtonSet.OK); return; }
+  const done = savePrintSchedulesSettings_({ singleCalendar: pick });
+  ui.alert(title, done.message, ui.ButtonSet.OK);
+  const s = readPrintSchedulesSettings_();
+  if (done.ok && s.enabled && readPublicPagesSettings_()) {
+    const result = publishPublicPagesToGitHub_(buildScheduleSnapshot_(), { printForce: true });
+    ui.alert(title, result && result.ok ? 'Published.' : 'Not published yet. It will try again within the hour.', ui.ButtonSet.OK);
+  }
+}
