@@ -388,7 +388,7 @@ check('website links, Canva footer and shared fonts (Max, Dec 15)', () => {
   // The phone header: the day at 96px in Archivo Black, the site line spaced between rules.
   const slide = built.files.find(f => /^phone-ashbridge-2026-12-02\.svg$/.test(f.name)).content;
   assert.ok(/font-size="96" font-family="'Archivo Black'/.test(slide) || /font-size="9\d(\.\d+)?" font-family="'Archivo Black'/.test(slide));
-  assert.ok(/letter-spacing="3\.36"[^>]*>NEW HORIZONS · ASHBRIDGE<\/text>/.test(slide), 'spaced site line');
+  assert.ok(/font-size="44"[^>]*letter-spacing="2\.64"[^>]*>NEW HORIZONS · ASHBRIDGE<\/text>/.test(slide), 'site name in the footer, larger');
   // Max, Dec 15 (2): a bigger date line, no rules outside the arch, no footer panel, "Closures".
   assert.ok(/font-size="64"[^>]*>December /.test(slide), '64px date');
   assert.ok(!/<line x1="150"/.test(slide), 'no rules');

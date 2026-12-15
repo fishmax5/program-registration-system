@@ -1414,9 +1414,9 @@ function printWeeklySvg_(plan, monday, site, settings) {
 // ----------------------------------------------------------------------------
 
 const PRINT_PHONE_SLIDES = {
-  W: 1080, H: 1350, top: 330, bottom: 1160, left: 80, titleX: 390, titleW: 610,
+  W: 1080, H: 1350, top: 310, bottom: 1150, left: 80, titleX: 390, titleW: 610,
   size: 34, pitch: 42, tagSize: 28, labelH: 78, blockGap: 10, maxPerPost: 20,
-  head: { h: 310, site: 28, title: 96, date: 64 }, // header height and sizes (text shrinks to fit the arch)
+  head: { h: 290, site: 44, title: 96, date: 64 }, // header height and sizes (text shrinks to fit the arch)
   tail: 30, // the last row's space below its text, which may run into the panel's edge
   ink: '#111111', red: '#c0201b', teal: '#1c4a44',
   colors: {
@@ -1534,9 +1534,9 @@ function printPhoneDaySlides_(plan, y, m) {
 
 function printPhoneFrame_(site, title1, title2, page, total) {
   const S = PRINT_PHONE_SLIDES, C = S.colors[site];
-  // Max, Dec 15: a larger header. The day is the headline, the date under it
-  // is nearly as big, and the site line sits inside the arch with room to
-  // breathe; each line shrinks to the arch's width at its height.
+  // Max, Dec 15: a larger header. The day is the headline and the date under
+  // it is nearly as big; each line shrinks to the arch's width at its height.
+  // The site name is in the footer band, larger.
   const head = (y, text, size, fill, em, maxW) => {
     const spaced = (s, e) => printTextWidth_(text, s) * 1.2 + (e || 0) * s * (String(text).length - 1);
     const est = spaced(size, em);
@@ -1549,13 +1549,14 @@ function printPhoneFrame_(site, title1, title2, page, total) {
     `<rect width="${S.W}" height="${S.H}" fill="${C.arch}"/>`,
     `<rect width="${S.W}" height="${H}" fill="${C.band}"/>`,
     `<path d="M0 ${H} C0 100 240 26 540 26 C840 26 1080 100 1080 ${H} Z" fill="${C.arch}"/>`,
-    head(96, `NEW HORIZONS · ${PRINT_SITE_INFO[site].upper}`, S.head.site, C.ink, 0.12, 580),
-    head(200, title1, S.head.title, S.ink, 0.02, 860),
-    head(280, title2, S.head.date, C.ink, 0.02, 900),
-    `<rect x="40" y="${H + 10}" width="1000" height="${1170 - H - 10}" rx="22" fill="${C.panel}"/>`,
-    `<rect x="0" y="1190" width="${S.W}" height="160" fill="${S.teal}"/>`,
-    printText_(540, 1250, `Full calendar: ${PRINT_WEBSITE.replace(/^www\./, '')}`, { size: 34, anchor: 'middle', fill: '#ffffff' }),
-    printText_(540, 1300, `Questions? Call ${PRINT_PHONE}`, { size: 34, anchor: 'middle', fill: '#ffffff' }),
+    head(180, title1, S.head.title, S.ink, 0.02, 860),
+    head(262, title2, S.head.date, C.ink, 0.02, 900),
+    `<rect x="40" y="${H + 10}" width="1000" height="${1160 - H - 10}" rx="22" fill="${C.panel}"/>`,
+    // Max, Dec 15: the site name moves down here, larger, as the slide's sign-off.
+    `<rect x="0" y="1172" width="${S.W}" height="178" fill="${S.teal}"/>`,
+    head(1230, `NEW HORIZONS · ${PRINT_SITE_INFO[site].upper}`, S.head.site, C.band, 0.06, 980),
+    printText_(540, 1280, `Full calendar: ${PRINT_WEBSITE.replace(/^www\./, '')}`, { size: 30, anchor: 'middle', fill: '#ffffff' }),
+    printText_(540, 1318, `Questions? Call ${PRINT_PHONE}`, { size: 30, anchor: 'middle', fill: '#ffffff' }),
     printText_(1040, 1335, `${page} of ${total}`, { size: 22, anchor: 'end', fill: '#cfe3dc' })
   ].join('');
 }
