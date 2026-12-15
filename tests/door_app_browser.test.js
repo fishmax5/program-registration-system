@@ -106,7 +106,11 @@ async function main() {
               if (name === 'doorDay') {
                 if (window.__mode === 'hang') return;
                 if (window.__mode === 'fail') return setTimeout(() => fail && fail(new Error('boom')), 20);
-                return setTimeout(() => ok && ok({ ok: true, day: JSON.parse(JSON.stringify(window.__day)) }), 20);
+                return setTimeout(() => {
+                  const res = { ok: true, day: JSON.parse(JSON.stringify(window.__day)) };
+                  if (window.__today) res.today = window.__today;
+                  if (ok) ok(res);
+                }, 20);
               }
               setTimeout(() => ok && ok({ ok: true }), 20);
             };
@@ -115,7 +119,7 @@ async function main() {
         return proxy;
       }
       window.google = { script: { get run() { return runner(); } } };
-    }, { seed: opts.noSetup ? null : { location: 'Narberth', dateKey: TODAY }, mode: opts.mode, day: opts.day || dayFixture() });
+    }, { seed: opts.noSetup ? null : (opts.seed || { location: 'Narberth', dateKey: TODAY }), mode: opts.mode, day: opts.day || dayFixture() });
     await page.goto('http://door.test/');
     return { page, ctx, errors };
   }
@@ -423,6 +427,77 @@ async function main() {
     ok('with no clock to judge by, it is plain time order and no badges',
       (await page.$$eval('ul.events li.item .title', n => n.map(x => x.textContent))).join() === 'Jigsaw,Chair Yoga,Tai Chi,Bingo,Puzzles' &&
       !(await page.textContent('ul.events')).match(/HAPPENING|STARTING/));
+    await ctx.close();
+  }
+
+  // -------------------------------------------------------------------------
+  // A NEW DAY STARTS ON ITS OWN (Dec 2026). The office computer is left open
+  // overnight; the morning's first re-read must move the page to the new day
+  // (server's date, not the tablet's clock), never mid-answer, and never off a
+  // day somebody set up ahead on purpose.
+  // -------------------------------------------------------------------------
+  {
+    const NEXT = '2026-11-06';
+    const nextDay = Object.assign(dayFixture(), { dateKey: NEXT, dateLabel: 'Fri, Nov 6, 2026' });
+    const { page, ctx, errors } = await openPage();
+    await page.waitForSelector('ul.events li.item');
+    await page.evaluate(d => { window.__day = d; window.__today = '2026-11-06'; return syncDay(); }, nextDay);
+    await page.waitForTimeout(200);
+    ok('a re-read after midnight moves the page to the new day',
+      await page.evaluate(() => OPTS.todayKey === '2026-11-06' && SETUP.dateKey === '2026-11-06' && DAY && DAY.dateKey === '2026-11-06'));
+    ok('and reads the new day, not yesterday',
+      await page.evaluate(() => window.__calls.filter(c => c.name === 'doorDay').some(c => JSON.parse(c.payload).dateKey === '2026-11-06')));
+    ok('and stores it, so a reload agrees',
+      await page.evaluate(() => JSON.parse(localStorage.getItem('doorSetup:v1')).dateKey === '2026-11-06'));
+    ok('and does not call the new day "not today"',
+      (await page.locator('text=which is not today').count()) === 0);
+    ok('no script errors after the day turns over', errors.length === 0);
+    await ctx.close();
+  }
+  {
+    const NEXT = '2026-11-06';
+    const nextDay = Object.assign(dayFixture(), { dateKey: NEXT, dateLabel: 'Fri, Nov 6, 2026' });
+    const { page, ctx } = await openPage();
+    await page.waitForSelector('ul.events li.item');
+    await page.click('ul.events li.item .what');
+    await page.waitForSelector('#search');
+    await page.click('#search');
+    await page.keyboard.type('Ma');
+    await page.evaluate(d => { window.__day = d; window.__today = '2026-11-06'; return syncDay(); }, nextDay);
+    await page.waitForTimeout(150);
+    ok('the day does not turn over under somebody typing',
+      (await page.inputValue('#search')) === 'Ma' && await page.evaluate(() => OPTS.todayKey === '2026-11-05'));
+    await page.fill('#search', '');
+    await page.evaluate(() => document.getElementById('search').blur());
+    await page.evaluate(() => syncDay());
+    await page.waitForTimeout(200);
+    ok('and does once the screen is idle again',
+      await page.evaluate(() => OPTS.todayKey === '2026-11-06' && SETUP.dateKey === '2026-11-06' && STEP === 'events'));
+    await ctx.close();
+  }
+  {
+    const AHEAD = '2026-11-10';
+    const aheadDay = Object.assign(dayFixture(), { dateKey: AHEAD, dateLabel: 'Tue, Nov 10, 2026' });
+    const { page, ctx } = await openPage({ seed: { location: 'Narberth', dateKey: AHEAD }, day: aheadDay });
+    await page.waitForSelector('ul.events li.item');
+    await page.evaluate(() => { window.__today = '2026-11-06'; return syncDay(); });
+    await page.waitForTimeout(200);
+    ok('a tablet set up ahead keeps its day when the date turns over',
+      await page.evaluate(() => OPTS.todayKey === '2026-11-06' && SETUP.dateKey === '2026-11-10'));
+    await ctx.close();
+  }
+  {
+    const { page, ctx } = await openPage();
+    await page.waitForSelector('ul.events li.item');
+    const before = await page.evaluate(() => window.__calls.filter(c => c.name === 'doorDay').length);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForTimeout(100);
+    const after = await page.evaluate(() => window.__calls.filter(c => c.name === 'doorDay').length);
+    ok('the list is re-read at once when the screen comes back', after === before + 1);
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForTimeout(100);
+    ok('but not again within ten seconds',
+      (await page.evaluate(() => window.__calls.filter(c => c.name === 'doorDay').length)) === after);
     await ctx.close();
   }
 

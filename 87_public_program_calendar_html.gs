@@ -144,8 +144,8 @@ ${embed ? '' : `  <header>
     <p class="places" id="places"></p>
   </header>
 `}
-  <div class="controls">
-    <div class="seg" role="group" aria-label="How to list them">
+  <div class="controls" id="controls">
+    <div class="seg opt" role="group" aria-label="How to list them">
       <button type="button" id="lday" onclick="setLayout('day')">By day</button>
       <button type="button" id="lprogram" onclick="setLayout('program')">By program</button>
     </div>
@@ -155,15 +155,22 @@ ${embed ? '' : `  <header>
       <button type="button" id="r0" onclick="setRange(0)">Everything</button>
     </div>
     <div class="locbar" id="locbar" role="group" aria-label="Location"></div>
-    <div class="row2">
+    <div class="row2 opt">
       <input type="search" id="q" placeholder="Search programs" autocomplete="off"
              maxlength="100" oninput="onSearch()" aria-label="Search programs">
     </div>
     <div class="count">
       <span id="count"></span>
-      <button type="button" onclick="refresh(true)" id="refresh">Refresh</button>
+      <span class="cbtns">
+        <button type="button" id="more" class="morebtn" onclick="toggleMore()" aria-expanded="false"
+                aria-controls="controls">More choices</button>
+        <button type="button" id="bigtext" onclick="toggleBigText()" aria-pressed="false">A+ Larger text</button>
+        <button type="button" onclick="refresh(true)" id="refresh">Refresh</button>
+      </span>
     </div>
   </div>
+
+  <p class="callline" id="callline"></p>
 
   <div class="qbar" id="qbar" role="status"></div>
 
@@ -174,7 +181,19 @@ ${embed ? '' : `  <header>
 
 <script>
   ${staticCfg ? publicStaticBootVars(staticCfg) : publicInlineBootVars(data, span, embedding)}
-  var SESSIONS = (DATA && DATA.sessions) || [];
+  /**
+   * TIMES IN WORDS. The server writes "10:30 AM \u2013 11:30 AM"; a dash read
+   * aloud by a screen reader, or by somebody squinting, is "10:30 AM minus".
+   * "to" is what a person would say, so every session coming in is rewritten
+   * once here and the rest of the page never sees a dash.
+   */
+  function readable(list) {
+    (list || []).forEach(function (s) {
+      if (s && typeof s.time === 'string') s.time = s.time.replace(/\\s*[\\u2013\\u2014-]\\s*/, ' to ');
+    });
+    return list || [];
+  }
+  var SESSIONS = readable((DATA && DATA.sessions) || []);
   var STORE_KEY = 'publicCalendarPrefs.v1';
   // How many dates a tile shows before it offers the rest. Six is two rows in
   // a half-width tile: enough to see the rhythm of a weekly class, short of
@@ -852,7 +871,7 @@ ${embed ? '' : `  <header>
     if (s.location) meta.appendChild(tag(s.location, 'where' + (colour ? ' ' + colour : '')));
     if (s.club) meta.appendChild(tag('Club'));
     if (s.appointment) meta.appendChild(tag('By appointment'));
-    if (s.state === 'waitlist') meta.appendChild(tag('Full', 'warn'));
+    if (s.state === 'waitlist') meta.appendChild(tag('Full, waiting list only', 'warn'));
     else if (s.seats) meta.appendChild(tag(s.seats, s.state === 'open' ? 'open' : 'warn'));
     body.appendChild(meta);
     row.appendChild(body);
@@ -861,7 +880,7 @@ ${embed ? '' : `  <header>
     var words = '';
     if (s.url) {
       var full = s.state === 'waitlist';
-      var link = el('a', 'dgo' + (full ? ' warn' : ''), full ? 'Waiting list' : 'Sign up');
+      var link = el('a', 'dgo' + (full ? ' warn' : ''), full ? 'Join waiting list' : 'Sign up');
       link.href = s.url;
       link.target = '_blank';
       link.rel = 'noopener';
@@ -874,7 +893,7 @@ ${embed ? '' : `  <header>
       });
       act.appendChild(link);
     } else {
-      words = s.state === 'none' ? 'No sign-up needed' : (s.state === 'soon' ? 'Sign-up opens soon' : '');
+      words = s.state === 'none' ? 'No sign-up needed, just come' : (s.state === 'soon' ? 'Sign-up opens soon' : '');
       if (words) act.appendChild(el('span', 'dsay', words));
     }
     row.appendChild(act);
@@ -999,6 +1018,8 @@ ${embed ? '' : `  <header>
       document.getElementById('l' + l).setAttribute('aria-pressed', view.layout === l ? 'true' : 'false');
     });
     list.className = view.layout === 'day' ? 'by-day' : '';
+    syncMore();
+    drawCallLine();
     drawSearchBar(groups.length, 'on every upcoming date');
     postHeight();
   }
@@ -1042,6 +1063,67 @@ ${embed ? '' : `  <header>
   // asks the server anything.
   // --------------------------------------------------------------------
   function setRange(days) { view.days = days; save(); draw(); }
+
+  /**
+   * MORE CHOICES (phones). On a narrow screen the layout buttons and the
+   * search box fold away behind one button, so the first thing under a thumb
+   * is today's events rather than four rows of controls. It opens by itself
+   * whenever something folded away is in use, so nobody is left with a
+   * search or the program grid on and no way to see why.
+   */
+  var moreOpen = false;
+  function syncMore() {
+    var on = moreOpen || !!view.q.trim() || view.layout !== 'day';
+    var box = document.getElementById('controls');
+    box.className = 'controls' + (on ? ' show-more' : '');
+    var b = document.getElementById('more');
+    b.setAttribute('aria-expanded', on ? 'true' : 'false');
+    b.textContent = on ? 'Fewer choices' : 'More choices';
+  }
+  function toggleMore() { moreOpen = !document.getElementById('controls').classList.contains('show-more'); syncMore(); postHeight(); }
+
+  /**
+   * LARGER TEXT. A reader's own setting, so it is kept under its own key and
+   * kept even on a pinned embed (unlike the filters, which belong to whoever
+   * wrote the embed). It scales the page as a whole, so every line and button
+   * grows together and nothing has to be re-laid by hand.
+   */
+  var TEXT_KEY = 'publicCalendarText.v1';
+  var bigText = false;
+  try { bigText = window.localStorage.getItem(TEXT_KEY) === 'big'; } catch (err) { /* private browsing */ }
+  function syncBigText() {
+    document.documentElement.classList.toggle('big-text', bigText);
+    var b = document.getElementById('bigtext');
+    b.setAttribute('aria-pressed', bigText ? 'true' : 'false');
+    b.textContent = bigText ? 'A\u2212 Smaller text' : 'A+ Larger text';
+  }
+  function toggleBigText() {
+    bigText = !bigText;
+    try { window.localStorage.setItem(TEXT_KEY, bigText ? 'big' : ''); } catch (err) { /* private browsing */ }
+    syncBigText();
+    postHeight();
+  }
+  syncBigText();
+
+  /**
+   * THE PHONE NUMBER, WHERE THE HEADER IS NOT. An embed has no header, so
+   * on the website the calendar said nothing about how to ask a person. One
+   * line above the list, a tap to dial.
+   */
+  function drawCallLine() {
+    var line = document.getElementById('callline');
+    line.textContent = '';
+    var intro = (DATA && DATA.intro) || {};
+    if (!intro.phone || !isEmbedded()) { line.style.display = 'none'; return; }
+    line.style.display = '';
+    line.appendChild(document.createTextNode('Questions? Call '));
+    var tel = el('a', '', intro.phone);
+    tel.href = 'tel:' + String(intro.phone).replace(/[^0-9+]/g, '');
+    line.appendChild(tel);
+  }
+  function isEmbedded() {
+    return !!EMBED.embed || document.documentElement.classList.contains('is-embed');
+  }
   function setLayout(layout) { view.layout = layout; closeDetails(false); save(); draw(); }
 
   var searchTimer = null;
@@ -1065,7 +1147,7 @@ ${embed ? '' : `  <header>
   function refresh(force) {
     if (STATIC_MODE) {
       refreshStatic(force, function (res) {
-        SESSIONS = res.sessions || [];
+        SESSIONS = readable(res.sessions);
         drawIntro(); drawLocations(); draw();
       });
       return;
@@ -1084,7 +1166,7 @@ ${embed ? '' : `  <header>
         // somebody's finger for nothing is the thing to avoid.
         if (DATA && DATA.builtAt && res.builtAt === DATA.builtAt) return;
         DATA = res;
-        SESSIONS = res.sessions || [];
+        SESSIONS = readable(res.sessions);
         redrawKeepingPlace(function () { drawIntro(); drawLocations(); draw(); });
       })
       .withFailureHandler(function () {
@@ -1123,7 +1205,7 @@ ${staticCfg ? publicStaticLoaderScript() : ''}
     watchHeight();
     draw();
     loadStatic(function () {
-      SESSIONS = (DATA && DATA.sessions) || [];
+      SESSIONS = readable((DATA && DATA.sessions) || []);
       applyPinned();
       drawIntro();
       drawLocations();
@@ -1223,6 +1305,69 @@ function publicDetailPanelStyles() {
     .detail .dfacts { grid-template-columns: 1fr; gap: 0; }
     .detail .dfacts dd { margin-bottom: 8px; }
     .detail .dbtn { flex: 1 1 100%; text-align: center; }
+  }
+
+  /* ---------------------------------------------------------------------
+     READ AT ARM'S LENGTH (Dec 2026). The people this page is for read it on
+     a phone, often with reading glasses somewhere else. Three rules, kept
+     here rather than in 91's shared sheet so the other public pages keep
+     their own sizes:
+       1. NO TEXT UNDER 16px. Tags, chips, the count line and the footer were
+          12 to 13px, which is the size people zoom the whole page to read.
+       2. EVERY TAP TARGET AT LEAST 48px TALL, the size a thumb can hit
+          without hitting its neighbour.
+       3. ON A PHONE, EVENTS FIRST: the layout buttons and the search box fold
+          behind "More choices", the bar stops sticking to the top (it would
+          hold a third of the screen), and the DAY HEADING sticks instead, so
+          a reader halfway down Thursday still sees that it is Thursday.
+     --------------------------------------------------------------------- */
+  body { font-size: 18px; }
+  header .eyebrow { font-size: 16px; }
+  header p.blurb { font-size: 18px; }
+  header p.lines { font-size: 17px; }
+  header p.places { font-size: 16px; }
+  .seg button { font-size: 17px; min-height: 48px; }
+  .locbar button { font-size: 17px; min-height: 48px; padding: 10px 16px; }
+  .locbar button .pin { font-size: 12px; }
+  .row2 input { font-size: 17px; min-height: 48px; }
+  .count { font-size: 16px; flex-wrap: wrap; }
+  .count .cbtns { display: flex; flex-wrap: wrap; gap: 8px; }
+  .count button { font-size: 16px; min-height: 48px; padding: 8px 16px; }
+  .count .morebtn { display: none; }
+  .tag { font-size: 16px; padding: 5px 12px; }
+  .chip { font-size: 16px; min-height: 44px; display: inline-flex; align-items: center; }
+  .legend, .qbar, footer { font-size: 16px; }
+  .prog .cta, .prog .when { font-size: 16px; }
+  .callline { margin: 12px 0 0 0; font-size: 18px; font-weight: 600; }
+  .callline a { color: var(--ink); text-decoration: underline; white-space: nowrap; }
+  .dayhead { font-size: 23px; }
+  .dayhead .rel { font-size: 16px; letter-spacing: 0; text-transform: none; }
+  .drow { padding: 14px 18px; grid-template-columns: 190px minmax(0, 1fr) auto; }
+  .drow .dtime { font-size: 19px; }
+  .drow .name { font-size: 20px; }
+  .drow .dgo { font-size: 18px; min-height: 48px; display: inline-flex; align-items: center;
+               justify-content: center; padding: 10px 22px; }
+  .drow .dsay { font-size: 16px; }
+  .detail h2 { font-size: 25px; }
+  .detail .dclose, .detail .dnote, .detail .dsub, .detail .dcall { font-size: 17px; }
+  .detail .dclose { min-height: 48px; }
+  .detail .dwhen, .detail .dfacts, .detail .ddesc, .detail .dbtn { font-size: 18px; }
+  .detail .dbtn { min-height: 52px; }
+  html.big-text body { zoom: 1.25; }
+  @media (max-width: 640px) {
+    .controls { position: static; }
+    .controls .opt { display: none; }
+    .controls.show-more .opt { display: flex; }
+    .controls .seg.opt { margin-bottom: 8px; }
+    .count .morebtn { display: inline-flex; align-items: center; }
+    .drow { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 14px 16px; }
+    .drow .dtime { grid-column: auto; font-size: 18px; }
+    .drow .dact { width: 100%; }
+    .drow .dgo { display: flex; width: 100%; }
+    .drow .dsay { white-space: normal; text-align: left; display: block; }
+    .dayhead { position: sticky; top: 0; z-index: 3; background: var(--page);
+               padding: 8px 4px; margin: 0 -4px 6px -4px; }
+    html.is-embed .dayhead { position: static; background: transparent; }
   }
 </style>`;
 }
