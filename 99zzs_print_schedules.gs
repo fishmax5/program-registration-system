@@ -112,7 +112,7 @@ const PRINT_OVERLAY_DEFAULTS = {
     cancelled: 'none',            // a day with a "No X" line
     everyWeek: '#f2c94c 0.32',    // the compact layout's every-week row
     alsoThisMonth: '#f2c94c 0.4', // the weekend strip
-    dayBand: '#1c4a44 0.1',       // every other day on the weekly flyer (Max, Dec 15: day striping)
+    dayBand: '#f1e6dc',           // every other day on the weekly flyer, the Canva template's beige (Max, Dec 15)
     offMonth: 'none'              // squares before the 1st and after the last day
   }
 };
@@ -133,6 +133,9 @@ const PRINT_COLORS = {
 const PRINT_FONT_FAMILY = "'Liberation Sans', Arial, Helvetica, sans-serif";
 const PRINT_FONT_CHARS = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~–—’‘“”·•éèñüöáíóúàçâêîôû…½°©®™";
 const PRINT_FONT_BOLD = '278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584,556,1000,278,278,500,500,333,350,556,556,611,611,611,556,278,611,611,556,556,556,556,278,611,611,1000,834,400,737,737,1000';
+// Lato Bold, the weekly flyer's face in Max's Canva template (fontRef YAFdJuFCnaw; widths matched to
+// Canva's own text boxes to 0.01 px). Installed by render_print.py from tools/print-schedules/fonts.
+const PRINT_FONT_LATO_BOLD = '243,281,396,580,580,820,724,212,274,274,425,580,234,373,238,466,580,580,580,580,580,580,580,580,580,580,258,270,580,580,580,460,844,694,658,662,760,575,566,726,770,296,430,686,520,945,770,808,619,808,643,548,600,742,694,1051,670,648,606,314,466,314,580,466,400,508,568,482,568,534,358,528,564,254,254,534,248,838,564,574,568,568,373,440,372,564,528,802,522,528,460,306,261,306,580,580,798,220,220,386,386,274,580,534,534,564,564,574,508,254,574,564,508,483,508,534,254,574,564,772,736,416,824,824,756';
 const PRINT_FONT_REGULAR = '278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584,556,1000,222,222,333,333,333,350,556,556,556,556,556,556,278,556,556,556,500,556,556,278,556,556,1000,834,400,737,737,1000';
 
 /** Settings merged over the defaults. Never throws. */
@@ -219,9 +222,9 @@ function printBackgroundHref_(spec, site, layout) {
  * background by hand) and the layer on its background (or on white when no
  * background is set), which is the one to print.
  */
-function printPagePair_(w, h, title, layer, look, bgHref) {
-  // White first, so a background file that is missing still prints cleanly.
-  const back = `<rect width="${w}" height="${h}" fill="#ffffff"/>` + (bgHref
+function printPagePair_(w, h, title, layer, look, bgHref, paper) {
+  // White (or the page's paper color) first, so a missing background file still prints cleanly.
+  const back = `<rect width="${w}" height="${h}" fill="${paper || '#ffffff'}"/>` + (bgHref
     ? `<image x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="xMidYMid slice" href="${printEsc_(bgHref)}" xlink:href="${printEsc_(bgHref)}"/>`
     : '');
   return {
@@ -247,9 +250,18 @@ function printFontTable_(bold) {
   return bold ? printFontTables_.b : printFontTables_.r;
 }
 
-/** Width in px of `text` at `size` px. */
+let printLatoTable_cache = null;
+function printLatoTable_() {
+  if (!printLatoTable_cache) {
+    printLatoTable_cache = {};
+    PRINT_FONT_LATO_BOLD.split(',').forEach((w, i) => { printLatoTable_cache[PRINT_FONT_CHARS.charAt(i)] = Number(w); });
+  }
+  return printLatoTable_cache;
+}
+
+/** Width in px of `text` at `size` px. bold: true/undefined (Liberation Bold), false, or 'lato' (Lato Bold). */
 function printTextWidth_(text, size, bold) {
-  const table = printFontTable_(bold !== false);
+  const table = bold === 'lato' ? printLatoTable_() : printFontTable_(bold !== false);
   let units = 0;
   for (const ch of String(text)) units += table[ch] !== undefined ? table[ch] : 600;
   return units * size / 1000;
@@ -285,7 +297,8 @@ function printText_(x, y, text, opts) {
   const o = opts || {};
   const attrs = [`x="${printNum_(x)}"`, `y="${printNum_(y)}"`, `font-size="${printNum_(o.size || 12)}"`];
   if (o.family) attrs.push(`font-family="${o.family}"`);
-  if (o.bold !== false) attrs.push('font-weight="bold"');
+  if (o.weight) attrs.push(`font-weight="${o.weight}"`);
+  else if (o.bold !== false) attrs.push('font-weight="bold"');
   if (o.italic) attrs.push('font-style="italic"');
   if (o.anchor) attrs.push(`text-anchor="${o.anchor}"`);
   if (o.spacing) attrs.push(`letter-spacing="${o.spacing}"`);
@@ -1245,13 +1258,29 @@ function printSvgDocument_(w, h, title, body, look) {
 // The weekly flyer — 1080 × 1350 (and the same flyer on letter paper)
 // ----------------------------------------------------------------------------
 
+// Laid out like Max's Canva flyer ("Week of Dec 14 2026", DAHcxOFLHKg; Max, Dec 15:
+// "make the weeklies match the canva template better"): green top stripe, teal
+// header to y 132, cream page, beige band on every other day, times right-aligned
+// at x 390, dots at 416, titles at 437, all in Lato Bold; teal footer from y 1220.
+// Spacing follows his "Week of Dec 21 2026" (DAHdbBNRDpI; Max, Dec 15: "use this as
+// the basis for weeklies, esp the space saving"): each day is only as tall as its
+// rows, a closed day is one red line with no dot and no tint, and spare room is
+// shared out with a cap so a light week stays together near the top.
 const PRINT_WEEKLY = {
-  W: 1080, H: 1350, headH: 196, Y0: 212, Y1: 1150, footTop: 1166, gap: 6,
-  labelX: 40, timeX: 166, dotX: 342, titleX: 362, right: 1046, labelH: 78,
+  W: 1080, H: 1350, stripeH: 14, headH: 132, Y0: 138, Y1: 1166, footTop: 1220, gap: 6,
+  labelCx: 139, timeRight: 390, dotX: 416.5, titleX: 437, right: 1032, labelH: 104,
+  bandX: 41, bandW: 998, maxGrow: 90, maxGrowClosed: 50,
   // (line pitch, band padding, font size), largest first — the weekly builder's steps.
   steps: [[29, 20, 27], [28, 18, 27], [27, 16, 27], [27, 14, 27], [26, 14, 26], [25, 12, 25],
     [24, 12, 24], [22, 10, 22], [20, 8, 20], [18, 8, 18]]
 };
+// The template's own colors and faces.
+const PRINT_WEEKLY_LOOK = {
+  paper: '#f7f2e8', head: '#1e4544', soft: '#cfe0dc', ink: '#1c3d3b', red: '#c0392b',
+  day: '#826625', legend: '#5c6b69', badge: '#4da72d', qrBack: '#c8d1d9'
+};
+const PRINT_LATO = "Lato, 'Liberation Sans', Arial, Helvetica, sans-serif";
+const PRINT_LATO_BLACK = "'Lato Black', Lato, 'Liberation Sans', Arial, Helvetica, sans-serif";
 const PRINT_WEEKLY_ACCENT = { Narberth: '#e0b33a', Ashbridge: '#4da72d' };
 
 function printWeekRangeText_(monday) {
@@ -1268,7 +1297,7 @@ function printWeekRows_(plan, monday) {
     const day = printAddDays_(monday, i);
     const closed = plan.closed[day];
     const rows = closed
-      ? [{ time: '', title: closed.text, red: true, dot: '' }]
+      ? [{ time: 'All Day', title: closed.text, red: true, dot: '' }]
       : (plan.days[day] || []).map(it => ({
         time: it.allDay ? 'All Day' : printItemTime_(it), title: it.at ? `${it.title} @ ${it.at}` : it.title, red: it.red,
         dot: it.red ? '' : it.hybrid ? 'hybrid' : it.zoom ? 'zoom' : 'person'
@@ -1287,7 +1316,7 @@ function printWeeklyLayout_(days) {
     const [pitch, pad, size] = L.steps[s];
     days.forEach(d => {
       d.rows.forEach(r => {
-        r.lines = printWrap_(r.title, size, d.closed ? L.right - L.timeX : width);
+        r.lines = printWrap_(r.title, size, width, 'lato');
       });
       d.n = Math.max(1, d.rows.reduce((n, r) => n + r.lines.length, 0));
       d.h = Math.max(L.labelH, d.n * pitch + pad);
@@ -1299,102 +1328,112 @@ function printWeeklyLayout_(days) {
   return chosen;
 }
 
-function printDot_(kind, cx, cy, r, color) {
+function printDot_(kind, cx, cy, r, color, hollowFill) {
+  const inner = hollowFill || 'none';
   if (kind === 'person') return `<circle cx="${printNum_(cx)}" cy="${printNum_(cy)}" r="${printNum_(r)}" fill="${color}"/>`;
-  if (kind === 'zoom') return `<circle cx="${printNum_(cx)}" cy="${printNum_(cy)}" r="${printNum_(r - 1.25)}" fill="none" stroke="${color}" stroke-width="2.5"/>`;
+  if (kind === 'zoom') return `<circle cx="${printNum_(cx)}" cy="${printNum_(cy)}" r="${printNum_(r - 1.5)}" fill="${inner}" stroke="${color}" stroke-width="3"/>`;
   if (kind === 'hybrid') {
-    return `<circle cx="${printNum_(cx)}" cy="${printNum_(cy)}" r="${printNum_(r - 1.25)}" fill="none" stroke="${color}" stroke-width="2.5"/>` +
+    return `<circle cx="${printNum_(cx)}" cy="${printNum_(cy)}" r="${printNum_(r - 1.5)}" fill="${inner}" stroke="${color}" stroke-width="3"/>` +
       `<path d="M${printNum_(cx)} ${printNum_(cy - r)}A${printNum_(r)} ${printNum_(r)} 0 0 0 ${printNum_(cx)} ${printNum_(cy + r)}Z" fill="${color}"/>`;
   }
   return '';
 }
 
+/** Lato Bold text (the weekly flyer's face). */
+function printLato_(x, y, text, opts) {
+  return printText_(x, y, text, Object.assign({ family: PRINT_LATO }, opts || {}));
+}
+
 /** The flyer's body (without the <svg> wrapper), and notes. */
 function printWeeklyBody_(plan, monday, site, settings, look) {
-  const L = PRINT_WEEKLY;
+  const L = PRINT_WEEKLY, C = PRINT_WEEKLY_LOOK;
   const H = look.highlights;
-  const white = '#ffffff', soft = '#e6f0ed';
   const notes = [];
   const days = printWeekRows_(plan, monday);
   const fit = printWeeklyLayout_(days);
   if (!fit.fits) notes.push({ day: monday, why: 'the week does not fit even at the smallest size' });
   const anyHybrid = days.some(d => d.rows.some(r => r.dot === 'hybrid'));
+  const accent = PRINT_WEEKLY_ACCENT[site] || C.badge;
 
   const out = [];
-  out.push(printRect_(0, 0, L.W, L.headH, look.bar));
-  out.push(printText_(54, 74, 'NEW HORIZONS AT', { size: 26, fill: white, spacing: 3 }));
+  // Header: a thin accent stripe, then the teal band (Canva: 0–14 and 14–132).
+  out.push(printRect_(0, 0, L.W, L.stripeH, accent));
+  out.push(printRect_(0, L.stripeH, L.W, L.headH - L.stripeH, C.head));
+  // Canva spells it with spaces between the letters; no-break spaces keep them in SVG.
+  out.push(printText_(60, 52, 'N E W  H O R I Z O N S  AT'.replace(/ /g, '\u00a0'), { size: 22, fill: C.soft }));
   const siteName = site === 'Ashbridge' ? 'Ashbridge House' : site;
-  // The name stops short of the tagline on the right (x ≈ 545).
-  const nameSize = Math.min(70, Math.floor(70 * 480 / printTextWidth_(siteName, 70)));
-  out.push(printText_(50, 150, siteName, { size: nameSize, fill: PRINT_WEEKLY_ACCENT[site] || white }));
+  const nameSize = Math.min(58, 58 * 490 / printTextWidth_(siteName, 58));
+  out.push(printText_(60, 102, siteName, { size: nameSize, fill: accent }));
   const range = printWeekRangeText_(monday);
-  const rangeSize = Math.min(34, 34 * 560 / printTextWidth_(range, 34));
-  out.push(printText_(1040, 78, range, { size: rangeSize, fill: white, anchor: 'end' }));
-  out.push(printText_(1040, 110, 'A DAYTIME COMMUNITY CENTER FOR ACTIVE ADULTS 55+', { size: 15, fill: soft, anchor: 'end', spacing: 1 }));
-  // Legend.
-  const legend = [['person', 'In person'], ['zoom', 'On Zoom']].concat(anyHybrid ? [['hybrid', 'Hybrid']] : []);
-  let lx = 1040;
-  legend.slice().reverse().forEach(([kind, label]) => {
-    const w = printTextWidth_(label, 19);
-    out.push(printText_(lx, 160, label, { size: 19, fill: white, anchor: 'end' }));
-    out.push(printDot_(kind, lx - w - 16, 153, 8, white));
-    lx -= w + 52;
-  });
+  const rangeSize = Math.min(24, 24 * 470 / printTextWidth_(range, 24, 'lato'));
+  out.push(printLato_(1040, 54, range, { size: rangeSize, fill: C.soft, anchor: 'end' }));
+  out.push(printText_(1040, 92, 'A DAYTIME COMMUNITY CENTER', { size: 21, fill: C.soft, anchor: 'end', bold: false, italic: true, spacing: 3.15 }));
+  out.push(printText_(1040, 121, 'FOR ACTIVE ADULTS 55+', { size: 21, fill: C.soft, anchor: 'end', bold: false, italic: true, spacing: 3.15 }));
 
+  // Days: cream page, a beige band on every other day (Tue, Thu), closed days tinted.
+  // Spare room: a closed day takes a smaller share, and no day grows past its cap.
   const spare = Math.max(0, (L.Y1 - L.Y0) - fit.total);
+  const weight = d => d.closed ? 0.6 : 1;
+  const unit = spare / days.reduce((t, d) => t + weight(d), 0);
   let y = L.Y0;
   days.forEach((d, i) => {
-    const h = d.h + spare / 5;
-    // Each day sits on the panel tint; every other day and closed days get a highlight.
-    out.push(printRect_(24, y - L.gap / 2 + 1, L.W - 48, h + L.gap - 2, look.panel, 'rx="10"'));
-    const tint = d.closed ? H.closed : i % 2 === 1 ? H.dayBand : 'none';
-    out.push(printRect_(24, y - L.gap / 2 + 1, L.W - 48, h + L.gap - 2, tint, 'rx="10"'));
+    const h = d.h + Math.min(unit * weight(d), d.closed ? L.maxGrowClosed : L.maxGrow);
+    const tint = i % 2 === 1 ? H.dayBand : 'none';
+    out.push(printRect_(L.bandX, y - L.gap / 2 + 1, L.bandW, h + L.gap - 2, tint, 'rx="8"'));
     const wd = PRINT_WEEKDAYS[printWeekday_(d.day)].slice(0, 3).toUpperCase();
     const dateNum = String(Number(d.day.slice(8)));
     const labelTop = y + Math.max(0, (h - L.labelH) / 2);
-    out.push(printText_(L.labelX + 44, labelTop + 28, wd, { size: 24, fill: look.labelInk, anchor: 'middle', spacing: 2 }));
-    out.push(printText_(L.labelX + 44, labelTop + 70, dateNum, { size: 44, fill: look.labelInk, anchor: 'middle' }));
+    out.push(printLato_(L.labelCx, labelTop + 23, wd, { size: 25.33, fill: C.day, anchor: 'middle' }));
+    out.push(printText_(L.labelCx, labelTop + 98, dateNum, { size: 74.67, fill: C.ink, anchor: 'middle', family: PRINT_LATO_BLACK, bold: false, weight: 900 }));
     const block = d.n * fit.pitch;
     let ly = y + (h - block) / 2;
     if (!d.rows.length) {
-      out.push(printText_(L.timeX, ly + fit.pitch * 0.75, 'No programs scheduled', { size: fit.size, fill: look.labelInk, bold: false, italic: true }));
+      out.push(printLato_(L.titleX, ly + fit.pitch * 0.78, 'No programs scheduled', { size: fit.size, fill: C.legend, italic: true }));
     }
     d.rows.forEach(r => {
-      const color = r.red ? look.red : look.ink;
-      const base = ly + fit.pitch * 0.75;
-      if (d.closed) {
-        out.push(printText_(L.timeX, base, r.title, { size: fit.size, fill: color }));
-        ly += fit.pitch;
-        return;
-      }
-      if (r.time) out.push(printText_(L.timeX, base, r.time, { size: fit.size * 0.92, fill: color, bold: false }));
-      out.push(printDot_(r.dot, L.dotX, base - fit.size * 0.33, fit.size * 0.27, color));
+      const color = r.red ? C.red : C.ink;
+      const base = ly + fit.pitch * 0.78;
+      if (r.time) out.push(printLato_(L.timeRight, base, r.time, { size: fit.size, fill: color, anchor: 'end' }));
+      out.push(printDot_(r.dot, L.dotX, base - fit.size * 0.33, fit.size * 0.24, color, tint === 'none' ? C.paper : 'none'));
       r.lines.forEach((line, k) => {
-        out.push(printText_(L.titleX, base + k * fit.pitch, line, { size: fit.size, fill: color }));
+        out.push(printLato_(L.titleX, base + k * fit.pitch, line, { size: fit.size, fill: color }));
       });
       ly += r.lines.length * fit.pitch;
     });
     y += h + L.gap;
   });
 
+  // Legend, on the page just above the footer (Canva: y 1180).
+  const legend = [['person', 'In person'], ['zoom', 'On Zoom']].concat(anyHybrid ? [['hybrid', 'In person + Zoom']] : []);
+  let lx = 60;
+  legend.forEach(([kind, label]) => {
+    out.push(printDot_(kind, lx + 6.5, 1196, 6.5, '#16605e', C.paper));
+    out.push(printLato_(lx + 20, 1206, label, { size: 26.67, fill: C.legend }));
+    lx += 20 + printTextWidth_(label, 26.67, 'lato') + 50;
+  });
+
   // Footer.
   const F = L.footTop;
-  out.push(printRect_(0, F, L.W, L.H - F, look.bar));
+  out.push(printRect_(0, F, L.W, L.H - F, C.head));
   const info = PRINT_SITE_INFO[site];
-  out.push(printText_(54, F + 50, info.address, { size: printTextWidth_(info.address, 24) > 640 ? 20 : 24, fill: white }));
-  out.push(printText_(54, F + 86, `newhorizonsseniorcenter.org  ·  ${PRINT_PHONE}`, { size: 22, fill: soft, bold: false }));
-  out.push(`<rect x="54" y="${F + 104}" width="${printNum_(printTextWidth_('Zoom link provided upon registration', 18) + 28)}" height="32" rx="16" fill="none" stroke="${soft}" stroke-width="1.5"/>`);
-  out.push(printText_(68, F + 126, 'Zoom link provided upon registration', { size: 18, fill: white, bold: false }));
-  out.push(printText_(54, F + 166, 'Please sign up for all programs in advance.', { size: 17, fill: soft, bold: false, italic: true }));
-  const qr = 128;
+  const addrSize = Math.min(25, 25 * 700 / printTextWidth_(info.address, 25));
+  out.push(printText_(60, 1257, info.address, { size: addrSize, fill: '#ffffff' }));
+  out.push(printText_(60, 1290, `newhorizonsseniorcenter.org  ·  ${PRINT_PHONE.replace(/^\((\d{3})\) /, '$1-')}`, { size: 21, fill: C.soft, bold: false }));
+  out.push(printRect_(60, 1304, 380, 36, C.badge, 'rx="4"'));
+  out.push(printText_(75, 1328.5, 'Zoom link provided upon registration', { size: 19, fill: '#ffffff' }));
+  const give = settings.appealUrl ? [settings.appealUrl, ['Scan to give to our', settings.appealLabel || 'Annual Appeal']]
+    : settings.donateUrl ? [settings.donateUrl, ['Scan to', 'donate']] : null;
   const codes = [];
-  if (settings.allLinksUrl) codes.push([settings.allLinksUrl, 'All links']);
-  if (settings.appealUrl) codes.push([settings.appealUrl, settings.appealLabel || 'Donate']);
-  else if (settings.donateUrl) codes.push([settings.donateUrl, 'Donate']);
+  if (give) codes.push(give);
+  if (settings.allLinksUrl) codes.push([settings.allLinksUrl, null]);
   codes.forEach((c, i) => {
-    const x = 1040 - qr - (codes.length - 1 - i) * (qr + 26);
-    out.push(printQrSvg_(c[0], x, F + 16, qr, look.labelInk));
-    out.push(printText_(x + qr / 2, F + qr + 40, c[1], { size: 16, fill: white, anchor: 'middle' }));
+    const x = 925 - (codes.length - 1 - i) * 135;
+    out.push(printRect_(x, 1229, 118, 112.63, C.qrBack));
+    out.push(printQrSvg_(c[0], x + 9.62, 1236.13, 98.75, C.ink));
+    if (c[1]) {
+      out.push(printLato_(x - 13, 1295, c[1][0], { size: 19, fill: '#ffffff', anchor: 'end' }));
+      out.push(printLato_(x - 13, 1322, c[1][1], { size: 19, fill: '#ffffff', anchor: 'end' }));
+    }
   });
   return { body: out.join(''), notes };
 }
@@ -1409,8 +1448,9 @@ function printWeeklySvg_(plan, monday, site, settings) {
   const offset = (1056 - L.H * scale) / 2;
   const letterLayer = `<g transform="translate(0 ${printNum_(offset)}) scale(${scale.toFixed(6)})">${built.body}</g>`;
   const bgs = settings.backgrounds || {};
-  const flyer = printPagePair_(L.W, L.H, title, built.body, look, printBackgroundHref_(bgs.weekly, site, 'weekly'));
-  const letter = printPagePair_(816, 1056, title + ' (letter)', letterLayer, look, printBackgroundHref_(bgs.letter, site, 'letter'));
+  const paper = PRINT_WEEKLY_LOOK.paper;
+  const flyer = printPagePair_(L.W, L.H, title, built.body, look, printBackgroundHref_(bgs.weekly, site, 'weekly'), paper);
+  const letter = printPagePair_(816, 1056, title + ' (letter)', letterLayer, look, printBackgroundHref_(bgs.letter, site, 'letter'), paper);
   return { svg: flyer.page, overlay: flyer.overlay, letter: letter.page, letterOverlay: letter.overlay, notes: built.notes };
 }
 

@@ -422,7 +422,22 @@ check('links that never change, and day striping on the weekly flyer (Max, Dec 1
     'monthly-ashbridge-this-month.pdf', 'monthly-narberth-next-month.png'].forEach(h => assert.ok(html.includes(`data-href="${h}"`), h));
   // Every other day on the weekly flyer has a visible band.
   const flyer = file('weekly-ashbridge-2026-12-14.svg').content;
-  assert.ok((flyer.match(/fill="#1c4a44" fill-opacity="0\.1"/g) || []).length === 2, 'Tuesday and Thursday striped');
+  assert.ok((flyer.match(/fill="#f1e6dc" rx="8"/g) || []).length === 2, 'Tuesday and Thursday striped');
+});
+check('weekly flyer follows Max\'s Canva flyers (Dec 14 and Dec 21)', () => {
+  const ev = [at('Ashbridge', '2026-12-21', '10:00', '11:00', 'Walking Club'), at('Ashbridge', '2026-12-22', '9:30', '12:00', 'Low-Cost Wills')];
+  const built = P.printBuildScheduleFiles_(ev, '2026-12-13', {});
+  const flyer = built.files.find(f => f.name === 'weekly-ashbridge-2026-12-21.svg').content;
+  // Cream page, times in Lato right-aligned at x 390, the template's header sizes.
+  assert.ok(flyer.includes('fill="#f7f2e8"'), 'cream page');
+  assert.ok(/<text x="390"[^>]*font-family="Lato,[^>]*text-anchor="end"[^>]*>10:00–11:00</.test(flyer), 'time in Lato, right-aligned');
+  assert.ok(/font-size="58"[^>]*>Ashbridge House</.test(flyer), 'site name at 58');
+  // A closed day is one red line: no dot and no pink tint, the bands keep alternating.
+  const closed = flyer.slice(flyer.indexOf('>FRI<'), flyer.lastIndexOf('<circle', flyer.indexOf('cy="1196"'))); // up to the legend
+  assert.ok(/>Center Closed For [^<]+</.test(closed), 'closure shown');
+  assert.ok(!/<circle/.test(closed), 'no dot on a closed day');
+  // A light week stays together: no day grows past its cap.
+  assert.ok((flyer.match(/fill="#f1e6dc" rx="8"/g) || []).length === 2, 'Tuesday and Thursday banded, closed or not');
 });
 check('website links, Canva footer and shared fonts (Max, Dec 15)', () => {
   const ev = [at('Ashbridge', '2026-12-14', '10:00', '11:00', 'Bingocise'), at('Narberth', '2027-01-05', '10:00', '11:00', 'Book Club')];
