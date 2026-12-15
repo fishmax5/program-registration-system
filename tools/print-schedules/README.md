@@ -97,6 +97,17 @@ people who read the calendar on a phone:
 The gallery lists each set under "Phone slides, large print", in order. A post
 holds at most 20 pictures, so a longer month is shown as two posts.
 
+## For the website: links that never change
+
+Every build also writes `monthly-narberth-this-month.svg`, `monthly-ashbridge-this-month.svg`
+and the same with `next-month`. Their PNG and PDF keep the same address every
+month, so a picture on the website that points at
+`print/monthly-ashbridge-this-month.png` always shows the newest calendar, and
+moves on to the new month by itself. The gallery's **For the website** section
+shows the full address and a **Copy website code** button; paste that code once
+into a Squarespace Code block. GitHub Pages may keep an old copy for up to ten
+minutes after a change.
+
 ## Turning the schedules on
 
 In the sheet: Sign-In & Door → Printed Schedules on GitHub Pages… The public

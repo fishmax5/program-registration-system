@@ -917,7 +917,7 @@ function printQrSvg_(text, x, y, size, ink) {
 
 const PRINT_MONTHLY = {
   W: 1056, H: 816, x0: 30, colW: 199, cols: 5, barTop: 166, barH: 32, gridTop: 204,
-  gridBottom: 742, footTop: 750, footH: 58, maxSize: 14.5, minSize: 8.7, floorSize: 7.5, lineH: 1.3,
+  gridBottom: 740, footTop: 745, footH: 67, maxSize: 14.5, minSize: 8.7, floorSize: 7.5, lineH: 1.3,
   numberW: 30, numberH: 20
 };
 
@@ -1021,24 +1021,32 @@ function printMonthlyHeader_(site, y, m, look) {
   return out.join('');
 }
 
+// The footer as Max's Canva calendar lays it out (Dec 15): Website and Donate
+// QR codes with their labels on the left, the thank-you between them, the
+// sign-up notes on the right. Labels in Archivo Black, notes in the body face,
+// the same pair of fonts the phone slides use.
 function printMonthlyFooter_(settings, look) {
   const L = PRINT_MONTHLY;
   const top = L.footTop, h = L.footH;
   const ink = look.labelInk;
   const out = [printRect_(30, top, 995, h, look.panel, 'rx="10"')];
-  const q = h - 8;
-  if (settings.allLinksUrl) {
-    out.push(printQrSvg_(settings.allLinksUrl, 36, top + 4, q, ink));
-    out.push(printText_(36 + q + 8, top + h / 2 - 2, 'ALL', { size: 12, fill: ink }));
-    out.push(printText_(36 + q + 8, top + h / 2 + 13, 'LINKS', { size: 12, fill: ink }));
-  }
-  if (settings.donateUrl) {
-    out.push(printQrSvg_(settings.donateUrl, 1019 - q, top + 4, q, ink));
-    out.push(printText_(1019 - q - 8, top + h / 2 + 5, 'DONATE', { size: 12, fill: ink, anchor: 'end' }));
-  }
-  out.push(printText_(528, top + 22, 'New Horizons Always Welcomes Your Donations. Thank You!', { size: 16, anchor: 'middle', fill: ink }));
-  out.push(printText_(528, top + 42, '(Z) ZOOM  |  (H) HYBRID  ·  PLEASE SIGN UP FOR ALL PROGRAMS AND LUNCH IN ADVANCE  ·  CALL TO GET ONE ON ONE SUPPORT',
-    { size: 10.5, anchor: 'middle', fill: look.ink }));
+  const q = 50, qTop = top + h - q - 3;
+  const code = (url, label, x) => {
+    out.push(printText_(x + q / 2, qTop - 4, label,
+      { size: 10.5, anchor: 'middle', fill: ink, family: PRINT_HEADER_FONT, bold: false, spacing: 0.4 }));
+    out.push(printQrSvg_(url, x, qTop, q, ink));
+  };
+  let x = 40;
+  if (settings.allLinksUrl) { code(settings.allLinksUrl, 'WEBSITE', x); x += q + 10; }
+  ['New Horizons', 'Always Welcomes', 'Your Donations.', 'Thank You!'].forEach((line, i) =>
+    out.push(printText_(x + 66, top + 17 + i * 14.5, line, { size: 12.5, anchor: 'middle', fill: ink })));
+  x += 132;
+  if (settings.donateUrl) code(settings.donateUrl, 'DONATE', x);
+  out.push(printText_(470, top + 30, 'Always visit the website for program', { size: 12, anchor: 'middle', fill: ink, italic: true }));
+  out.push(printText_(470, top + 46, 'details and last-minute updates', { size: 12, anchor: 'middle', fill: ink, italic: true }));
+  ['(Z) ZOOM  |  (H) HYBRID', 'PLEASE SIGN UP FOR ALL PROGRAMS AND LUNCH IN ADVANCE', 'CALL TO GET ONE ON ONE SUPPORT']
+    .forEach((line, i) => out.push(printText_(1015, top + 21 + i * 17, line,
+      { size: i ? 11.5 : 13, anchor: 'end', fill: i === 1 ? look.ink : ink, family: i ? undefined : PRINT_HEADER_FONT, bold: i ? undefined : false })));
   return out.join('');
 }
 
@@ -1115,7 +1123,8 @@ function printMonthlySvg_(plan, y, m, site, settings, layout) {
   ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY'].forEach((name, i) => {
     const x = L.x0 + i * L.colW;
     out.push(printRect_(x + 0.5, L.barTop, L.colW - 1, L.barH, look.bar));
-    out.push(printText_(x + L.colW / 2, L.barTop + 22, name, { size: 15, anchor: 'middle', fill: '#ffffff', spacing: 2 }));
+    out.push(printText_(x + L.colW / 2 + 1, L.barTop + 22, name,
+      { size: 15, anchor: 'middle', fill: '#ffffff', spacing: 2, family: PRINT_HEADER_FONT, bold: false }));
   });
 
   let gridTop = L.gridTop;
@@ -1356,6 +1365,7 @@ function printWeeklySvg_(plan, monday, site, settings) {
 const PRINT_PHONE_SLIDES = {
   W: 1080, H: 1350, top: 275, bottom: 1160, left: 80, titleX: 390, titleW: 610,
   size: 34, pitch: 42, tagSize: 28, labelH: 78, blockGap: 10, maxPerPost: 20,
+  head: { site: 30, title: 96, date: 46 }, // header sizes (the title shrinks to fit)
   tail: 30, // the last row's space below its text, which may run into the panel's edge
   ink: '#111111', red: '#c0201b', teal: '#1c4a44',
   colors: {
@@ -1470,19 +1480,27 @@ function printPhoneDaySlides_(plan, y, m) {
 
 function printPhoneFrame_(site, title1, title2, page, total) {
   const S = PRINT_PHONE_SLIDES, C = S.colors[site];
-  const fit = (text, size, maxW) => {
-    const est = printTextWidth_(text, size) * 1.2;
-    return est > maxW ? size * maxW / est : size;
+  // Max, Dec 15: a larger, nicer header. The day is the headline; the site
+  // line is spaced out between two short rules, the date sits under it.
+  const head = (y, text, size, fill, em, maxW) => {
+    const spaced = (s, e) => printTextWidth_(text, s) * 1.2 + (e || 0) * s * (String(text).length - 1);
+    const est = spaced(size, em);
+    const s = est > (maxW || 960) ? size * (maxW || 960) / est : size;
+    return { width: spaced(s, em), svg: printText_(540 + (em || 0) * s / 2, y, text,
+      { size: s, anchor: 'middle', fill, family: PRINT_HEADER_FONT, bold: false, spacing: em ? printNum_(em * s) : 0 }) };
   };
-  const head = (y, text, size, fill) => printText_(540, y, text,
-    { size: fit(text, size, 960), anchor: 'middle', fill, family: PRINT_HEADER_FONT, bold: false });
+  const siteLine = head(84, `NEW HORIZONS · ${PRINT_SITE_INFO[site].upper}`, S.head.site, C.ink, 0.12, 760);
+  const ruleGap = siteLine.width / 2 + 26;
+  const rule = x1 => `<line x1="${printNum_(x1)}" x2="${printNum_(x1 < 540 ? Math.max(x1, 540 - ruleGap) : Math.min(x1, 540 + ruleGap))}" ` +
+    `y1="72" y2="72" stroke="${C.ink}" stroke-width="3" stroke-linecap="round" opacity="0.55"/>`;
   return [
     `<rect width="${S.W}" height="${S.H}" fill="${C.arch}"/>`,
     `<rect width="${S.W}" height="250" fill="${C.band}"/>`,
     `<path d="M0 250 C0 95 240 30 540 30 C840 30 1080 95 1080 250 Z" fill="${C.arch}"/>`,
-    head(92, `NEW HORIZONS · ${PRINT_SITE_INFO[site].upper}`, 30, C.ink),
-    head(170, title1, 64, S.ink),
-    head(225, title2, 34, C.ink),
+    540 - ruleGap > 150 ? rule(150) + rule(930) : '',
+    siteLine.svg,
+    head(186, title1, S.head.title, S.ink, 0.02).svg,
+    head(244, title2, S.head.date, C.ink, 0.03).svg,
     `<rect x="40" y="265" width="1000" height="905" rx="22" fill="${C.panel}"/>`,
     `<rect x="0" y="1190" width="${S.W}" height="160" fill="${S.teal}"/>`,
     printText_(540, 1250, `Full calendar: ${PRINT_WEBSITE.replace(/^www\./, '')}`, { size: 34, anchor: 'middle', fill: '#ffffff' }),
@@ -1683,7 +1701,7 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
   const files = [];
   const manifest = {
     builtAt: new Date().toISOString(), today: todayKey, months: [], weeks: [],
-    closures: [], held: [], checks: [], dropped: [], tight: [],
+    closures: [], held: [], checks: [], dropped: [], tight: [], links: {},
     backgrounds: Object.assign({}, settings.backgrounds || {})
   };
   const seen = {};
@@ -1725,6 +1743,19 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
         return name;
       });
       phone.notes.forEach(n => once(manifest.tight, { day: n.day, site, layout: 'phone', why: n.why }));
+    });
+    // Fixed names for the website (Max, Dec 15): these files keep the same
+    // address every month, so a picture linked from the website always shows
+    // the newest calendar. "this-month" moves on when the month does.
+    const slug = PRINT_SITE_INFO[site].slug;
+    manifest.links[site] = {};
+    [['thisMonth', 'this-month', months[0]], ['nextMonth', 'next-month', months[1]]].forEach(([key, tag, [y, m]]) => {
+      const monthKey = printDayKey_(y, m, 1).slice(0, 7);
+      const entry = manifest.months.filter(e => e.month === monthKey)[0];
+      const source = files.filter(f => f.name === entry.sites[site].full)[0];
+      const name = `monthly-${slug}-${tag}.svg`;
+      files.push({ name, content: source.content, kind: 'monthly' });
+      manifest.links[site][key] = { file: name, label: entry.label };
     });
   });
 
@@ -1794,6 +1825,22 @@ function printGalleryHtml_(manifest) {
       phoneSets.push(`<h3>${printEsc_(site)} · ${printEsc_(entry.label)}${part}</h3><div class="posts">${buttons.slice(i, i + per).join('')}</div>`);
     }
   }));
+  const linkRows = [];
+  Object.keys(manifest.links || {}).forEach(site => {
+    const l = manifest.links[site];
+    ['thisMonth', 'nextMonth'].forEach(key => {
+      if (!l[key]) return;
+      const base = l[key].file.replace(/\.svg$/, '');
+      const what = key === 'thisMonth' ? 'This month' : 'Next month';
+      linkRows.push(`<div class="link"><strong>${printEsc_(site)} · ${what}</strong> <span class="meta">(now ${printEsc_(l[key].label)})</span>` +
+        `<code class="abs" data-png="${printEsc_(base)}.png" data-pdf="${printEsc_(base)}.pdf" data-alt="New Horizons ${printEsc_(site)} calendar"></code>` +
+        `<button type="button" class="copy">Copy website code</button></div>`);
+    });
+  });
+  if (linkRows.length) {
+    sections.push('<h2>For the website</h2><p class="meta">These addresses never change; the picture behind them updates by itself when the calendars change. ' +
+      'Paste the code into a Squarespace Code block once, and the page always shows the newest calendar (tap it for the PDF).</p>' + linkRows.join(''));
+  }
   if (post.length) {
     sections.push('<h2>Ready to post</h2><p class="meta" id="postnote">Tap a picture to save it. The pictures appear here a few minutes after the calendars change.</p>' +
       `<div class="posts">${post.join('')}</div>`);
@@ -1837,6 +1884,9 @@ figcaption{font-size:13px;margin-top:8px;max-width:330px}
 a.post{display:block;width:160px;background:#1c4a44;color:#fff;text-decoration:none;border-radius:12px;padding:8px;font-size:14px;font-weight:bold}
 a.post img{display:block;width:100%;height:auto;border-radius:6px;background:#fff;margin-bottom:6px}
 a.post span::before{content:"⬇ "}
+.link{background:#fff;border-radius:10px;padding:10px 14px;margin:8px 0;font-size:14px}
+.link code{display:block;margin:6px 0;font-size:12px;word-break:break-all;color:#1c4a44}
+.copy{background:#1c4a44;color:#fff;border:0;border-radius:8px;padding:6px 12px;font-weight:bold;cursor:pointer}
 #notes{font-size:14px;background:#fff;border-radius:10px;padding:10px 14px;margin-top:14px}
 #notes:empty{display:none}#notes li{margin:2px 0}
 </style></head><body>
@@ -1847,6 +1897,15 @@ a.post span::before{content:"⬇ "}
 ${sections.join('\n')}
 <script>
 (function () {
+  document.querySelectorAll('code.abs').forEach(function (c) {
+    var png = new URL(c.getAttribute('data-png'), location.href).href;
+    var pdf = new URL(c.getAttribute('data-pdf'), location.href).href;
+    var alt = c.getAttribute('data-alt').replace(/"/g, '');
+    c.textContent = '<a href="' + pdf + '"><img src="' + png + '" alt="' + alt + '" style="width:100%;height:auto"></a>';
+    c.parentNode.querySelector('.copy').addEventListener('click', function (e) {
+      navigator.clipboard.writeText(c.textContent).then(function () { e.target.textContent = 'Copied'; });
+    });
+  });
   document.querySelectorAll('a.opt').forEach(function (a) {
     fetch(a.getAttribute('data-src'), { method: 'HEAD', cache: 'no-store' })
       .then(function (r) { if (r.ok) a.hidden = false; }).catch(function () {});

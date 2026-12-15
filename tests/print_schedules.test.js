@@ -369,6 +369,27 @@ check('phone slides: large plain text, a cover, days packed by week, and a split
   assert.ok(big.manifest.tight.some(t => t.layout === 'phone' && /more than one post/.test(t.why)));
   assert.ok(/Ashbridge · January 2027 · post 2 of \d/.test(big.files.find(f => f.name === 'index.html').content));
 });
+check('website links, Canva footer and shared fonts (Max, Dec 15)', () => {
+  const ev = [at('Ashbridge', '2026-12-14', '10:00', '11:00', 'Bingocise'), at('Narberth', '2027-01-05', '10:00', '11:00', 'Book Club')];
+  const built = P.printBuildScheduleFiles_(ev, '2026-12-13', { allLinksUrl: 'https://www.newhorizonsseniorcenter.org/' });
+  const file = n => built.files.find(f => f.name === n);
+  // Fixed names carry the same page as the dated file, and print.json says which month.
+  assert.strictEqual(file('monthly-ashbridge-this-month.svg').content, file('monthly-ashbridge-2026-12.svg').content);
+  assert.strictEqual(file('monthly-narberth-next-month.svg').content, file('monthly-narberth-2027-01.svg').content);
+  assert.strictEqual(built.manifest.links.Ashbridge.thisMonth.label, 'December 2026');
+  const html = file('index.html').content;
+  assert.ok(html.includes('For the website') && html.includes('data-png="monthly-ashbridge-this-month.png"'));
+  // The footer: labelled Website and Donate codes, the sign-up notes on the right.
+  const month = file('monthly-ashbridge-2026-12.svg').content;
+  assert.ok(/Archivo Black[^>]*>WEBSITE<\/text>/.test(month) && />DONATE<\/text>/.test(month));
+  assert.ok(/text-anchor="end"[^>]*>PLEASE SIGN UP FOR ALL PROGRAMS AND LUNCH IN ADVANCE<\/text>/.test(month));
+  // Weekday bar in the header face, as the phone slides' headings are.
+  assert.ok(/Archivo Black[^>]*>MONDAY<\/text>/.test(month));
+  // The phone header: the day at 96px in Archivo Black, the site line spaced between rules.
+  const slide = built.files.find(f => /^phone-ashbridge-2026-12-02\.svg$/.test(f.name)).content;
+  assert.ok(/font-size="96" font-family="'Archivo Black'/.test(slide) || /font-size="9\d(\.\d+)?" font-family="'Archivo Black'/.test(slide));
+  assert.ok(/<line x1="150"[^>]*y1="72"/.test(slide) && /letter-spacing="3\.6"[^>]*>NEW HORIZONS · ASHBRIDGE<\/text>/.test(slide));
+});
 check('flyer weeks: this week on a weekday, next week on a weekend', () => {
   assert.deepStrictEqual(Array.from(P.printFlyerWeeks_('2026-12-16')), ['2026-12-14', '2026-12-21']);
   assert.deepStrictEqual(Array.from(P.printFlyerWeeks_('2026-12-13')), ['2026-12-14', '2026-12-21']);
