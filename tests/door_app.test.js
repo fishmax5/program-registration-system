@@ -372,6 +372,11 @@ ok('names carry a tick for signing several people in on one confirm screen',
 ok('a group is capped at the server\'s party size plus the head', /DOOR_GROUP_MAX = 9/.test(page));
 ok('a sign-in turns the name green before the server answers', /markSignedInLocally\(\[payload\]/.test(page));
 ok('the idle list is re-read on a timer', /setInterval\(function \(\) \{/.test(page));
+ok('a re-read that finds a later server day moves the page on to it',
+  /function rollToNewDay\(serverToday, now\)/.test(page) && /if \(rollToNewDay\(res\.today\)\) return;/.test(page) &&
+  /if \(rollToNewDay\(res\.today, true\)\) return;/.test(page));
+ok('and the list is re-read when the screen comes back',
+  /addEventListener\('visibilitychange', syncOnReturn\)/.test(page) && /addEventListener\('focus', syncOnReturn\)/.test(page));
 ok('the walk-in screen can add guests, sent as the party', /Add a guest/.test(page) && /party: guests/.test(page));
 
 // ---------------------------------------------------------------------------

@@ -622,6 +622,7 @@ function buildDoorAppHtml(options) {
     call('doorDay', { location: SETUP.location, dateKey: SETUP.dateKey }, function (res) {
       setBusy(false);
       if (!res || !res.ok) { DAY = null; draw(); return handle(res); }
+      if (rollToNewDay(res.today, true)) return;
       DAY = res.day;
       reapplyLocalSignIns();
       hideStatus();
@@ -640,13 +641,54 @@ function buildDoorAppHtml(options) {
    */
   function syncDay() {
     if (!SETUP) return;
+    LAST_SYNC_AT = Date.now();
     call('doorDay', { location: SETUP.location, dateKey: SETUP.dateKey }, function (res) {
       if (!res || !res.ok || !res.day) return;
+      if (rollToNewDay(res.today)) return;
       if (!screenIsIdle()) { PENDING = res.day; return; }
       DAY = res.day;
       reapplyLocalSignIns();
       draw();
     });
+  }
+
+  /**
+   * A NEW DAY STARTS ON ITS OWN (December 2026). The office computer and the
+   * tablets are left open overnight, and the page used to carry on with the
+   * date it was opened on: OPTS.todayKey is written into the page by the
+   * server, and readSetup() only snaps a past day forward when the page
+   * BOOTS. So Tuesday morning showed Monday's list — Monday's programs,
+   * Monday's names, every sign-in landing on a session that was over — until
+   * somebody thought to reload, and nothing on screen said why.
+   *
+   * Every read of the day (doorDay, section 16f) already says what day the
+   * SERVER is on ("today"), so the page never has to trust the tablet's own
+   * clock. When that is later than the day this page was built for, the page
+   * moves itself on: today becomes the new today, a setup day that is now in
+   * the past is snapped to it and stored (exactly what a reload would have
+   * done in readSetup()), whatever was half answered is cleared, and the new
+   * day is read fresh. A setup day still in the FUTURE is kept — somebody set
+   * the tablet up ahead on purpose.
+   *
+   * Only on an idle screen (screenIsIdle): a list that changes under a thumb
+   * is how the wrong person gets signed in. loadDay() passes "now", because a
+   * full read is already a fresh start and has drawn a spinner over the old
+   * screen. Returns true when the caller should stop — either the page moved
+   * on, or it will on the next re-read.
+   */
+  function rollToNewDay(serverToday, now) {
+    if (!serverToday || !SETUP || String(serverToday) <= String(OPTS.todayKey)) return false;
+    if (!now && !screenIsIdle()) return true;
+    OPTS.todayKey = String(serverToday);
+    if (!SETUP.dateKey || SETUP.dateKey < OPTS.todayKey) {
+      SETUP = { location: SETUP.location, dateKey: OPTS.todayKey };
+      writeSetup(SETUP);
+    }
+    PENDING = null;
+    startNextPerson();
+    STEP = 'events';
+    loadDay();
+    return true;
   }
 
   /**
@@ -3005,6 +3047,22 @@ function buildDoorAppHtml(options) {
   if (typeof setInterval === 'function') setInterval(function () {
     if (!busy && SETUP && DAY && !document.hidden) syncDay();
   }, 30000);
+  // AND AT ONCE WHEN THE SCREEN COMES BACK. A computer that slept overnight,
+  // or a tab somebody switches back to, re-reads straight away instead of
+  // showing the old list for up to half a minute — which is the first thing
+  // anybody sees in the morning, and is when the day turns over
+  // (rollToNewDay). A list that never loaded is tried again too. At most once
+  // every 10 seconds: focus fires on ordinary taps as well.
+  var LAST_SYNC_AT = 0;
+  function syncOnReturn() {
+    if (busy || !SETUP || STEP === 'setup' || document.hidden) return;
+    if (Date.now() - LAST_SYNC_AT < 10000) return;
+    LAST_SYNC_AT = Date.now();
+    if (DAY) syncDay(); else loadDay();
+  }
+  document.addEventListener('visibilitychange', syncOnReturn);
+  window.addEventListener('pageshow', function (e) { if (e && e.persisted) syncOnReturn(); });
+  window.addEventListener('focus', syncOnReturn);
   // The minute hand moves too: a program that has just started or ended is
   // re-ranked on the first screen — only while nothing is half answered.
   var STATUS_SIG = '';
