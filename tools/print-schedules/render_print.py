@@ -6,7 +6,10 @@
 For every *.svg in each DIR, writes NAME.png (2x; the weekly social flyer at
 exactly 1080x1350 for Instagram; overlays keep a transparent background) and NAME.pdf (vector, at the SVG's own page size: 1056x816 px is
 11x8.5 in, 816x1056 is letter, 1080x1350 is 11.25x14.06 in). A PNG/PDF that
-is already newer than its SVG is left alone, so re-runs are cheap.
+already drawn from the same SVG, art and fonts is left alone, so re-runs are
+cheap. That is judged by content, kept in DIR/render-stamps.json, not by file
+times: a fresh checkout gives every file about the same time, so a time check
+skipped new SVGs (Max, Dec 15: "rebuilds didnt work").
 
 Then, for each zip listed in DIR/print.json ("zips": [{name, files: [[png,
 name inside]]}]), writes the zip once every picture in it exists (each week's
@@ -25,6 +28,7 @@ import sys
 import urllib.parse
 import urllib.request
 
+import hashlib
 import json
 import zipfile
 
@@ -62,11 +66,14 @@ SOCIAL = re.compile(r'^(?:weekly-[a-z]+-(?:\d{4}-\d{2}-\d{2}|this-week|next-week
 SAFE_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9 ._-]*$')
 
 
-def make_zips(folder):
-    """The zips print.json lists; only plain names inside the folder."""
+def make_zips(folder, old=None):
+    """The zips print.json lists; only plain names inside the folder. Returns
+    (zips written, their stamps)."""
+    old = old or {}
+    stamps = {}
     path = os.path.join(folder, 'print.json')
     if not os.path.isfile(path):
-        return 0
+        return 0, stamps
     with open(path, encoding='utf-8') as f:
         zips = json.load(f).get('zips') or []
     made = 0
@@ -80,18 +87,17 @@ def make_zips(folder):
         if len(pairs) != len(files) or not all(os.path.isfile(p) for p in srcs):
             continue
         dst = os.path.join(folder, name)
-        if os.path.exists(dst):
-            with zipfile.ZipFile(dst) as old:
-                same = old.namelist() == [inside for _, inside in pairs]
-            if same and os.path.getmtime(dst) >= max(os.path.getmtime(p) for p in srcs):
-                continue
+        key = hashlib.sha256((digest_files(srcs) + '|'.join(i for _, i in pairs)).encode()).hexdigest()
+        stamps[name] = key
+        if old.get(name) == key and os.path.exists(dst):
+            continue
         tmp = dst + '.tmp'
         with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_STORED) as out:
             for (src, inside), p in zip(pairs, srcs):
                 out.write(p, inside)
         os.replace(tmp, dst)
         made += 1
-    return made
+    return made, stamps
 
 
 def fetcher_for(folder):
@@ -114,38 +120,67 @@ def fetcher_for(folder):
     return fetch
 
 
-def newest_background(folder):
-    bg = os.path.join(folder, 'backgrounds')
-    if not os.path.isdir(bg):
-        return 0
-    return max([os.path.getmtime(os.path.join(bg, n)) for n in os.listdir(bg)] or [0])
+def digest_files(paths):
+    """One hash over the names and bytes of PATHS."""
+    h = hashlib.sha256()
+    for p in sorted(paths):
+        h.update(os.path.basename(p).encode() + b'\0')
+        with open(p, 'rb') as f:
+            h.update(f.read())
+        h.update(b'\0')
+    return h.hexdigest()
 
 
-def stale(src, dst, extra=0):
-    return not os.path.exists(dst) or os.path.getmtime(dst) < max(os.path.getmtime(src), extra)
+def folder_files(folder, exts=None):
+    if not os.path.isdir(folder):
+        return []
+    return [os.path.join(folder, n) for n in os.listdir(folder)
+            if os.path.isfile(os.path.join(folder, n)) and (not exts or n.lower().endswith(exts))]
+
+
+FONTS = digest_files(folder_files(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts'), ('.ttf', '.otf')))
+STAMPS = 'render-stamps.json'
 
 
 def main(dirs):
     made = 0
     for folder in dirs:
         fetch = fetcher_for(folder)
-        art = newest_background(folder)
+        art = digest_files(folder_files(os.path.join(folder, 'backgrounds')))
+        stamp_path = os.path.join(folder, STAMPS)
+        try:
+            with open(stamp_path, encoding='utf-8') as f:
+                old = json.load(f)
+        except (OSError, ValueError):
+            old = {}
+        new = {}
         for name in sorted(os.listdir(folder)):
             if not name.endswith('.svg'):
                 continue
             src = os.path.abspath(os.path.join(folder, name))
             base = src[:-4]
             # Overlays carry no background, so new art doesn't redraw them.
-            extra = 0 if name.endswith('-overlay.svg') else art
-            if stale(src, base + '.png', extra):
-                scale = 1 if SOCIAL.match(name) else 2
-                cairosvg.surface.PNGSurface.convert(url=src, write_to=base + '.png', scale=scale, url_fetcher=fetch)
+            extra = '' if name.endswith('-overlay.svg') else art
+            key = hashlib.sha256((digest_files([src]) + extra + FONTS).encode()).hexdigest()
+            for ext in ('.png', '.pdf'):
+                out = base + ext
+                if old.get(name + ext) == key and os.path.exists(out):
+                    new[name + ext] = key
+                    continue
+                if ext == '.png':
+                    scale = 1 if SOCIAL.match(name) else 2
+                    cairosvg.surface.PNGSurface.convert(url=src, write_to=out, scale=scale, url_fetcher=fetch)
+                else:
+                    # 96 px per inch, so a 1056x816 SVG is an 11x8.5 in page.
+                    cairosvg.surface.PDFSurface.convert(url=src, write_to=out, dpi=96, url_fetcher=fetch)
+                new[name + ext] = key
                 made += 1
-            if stale(src, base + '.pdf', extra):
-                # 96 px per inch, so a 1056x816 SVG is an 11x8.5 in page.
-                cairosvg.surface.PDFSurface.convert(url=src, write_to=base + '.pdf', dpi=96, url_fetcher=fetch)
-                made += 1
-        made += make_zips(folder)
+        z, zstamps = make_zips(folder, old)
+        made += z
+        new.update(zstamps)
+        if new != old:
+            with open(stamp_path, 'w', encoding='utf-8') as f:
+                json.dump(new, f, indent=0, sort_keys=True)
     print(f'rendered {made} files')
 
 
