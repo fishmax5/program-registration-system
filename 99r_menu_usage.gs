@@ -168,6 +168,7 @@ function menu_backfillLedgerFromTab() { recordMenuUsage_('backfillLedgerFromTab'
 function menu_clearSavedTabOrder() { recordMenuUsage_('clearSavedTabOrder'); return clearSavedTabOrder(); }
 function menu_clearStuckBackgroundJobs() { recordMenuUsage_('clearStuckBackgroundJobs'); return clearStuckBackgroundJobs(); }
 function menu_dedupeMemberRollNow() { recordMenuUsage_('dedupeMemberRollNow'); return dedupeMemberRollNow(); }
+function menu_showMemberMergeDialog() { recordMenuUsage_('showMemberMergeDialog'); return showMemberMergeDialog(); }
 function menu_destroyAndRebuildAllForms() { recordMenuUsage_('destroyAndRebuildAllForms'); return destroyAndRebuildAllForms(); }
 function menu_flushCheckInQueueNow() { recordMenuUsage_('flushCheckInQueueNow'); return flushCheckInQueueNow(); }
 function menu_linkProgramAcrossLocations() { recordMenuUsage_('linkProgramAcrossLocations'); return linkProgramAcrossLocations(); }

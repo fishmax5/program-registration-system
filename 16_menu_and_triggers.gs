@@ -345,6 +345,10 @@ function buildCoordinatorMenu_(ui, title, role) {
       // afternoon somebody has just pasted a list in and wants the number.
       .addItem('\ud83d\udc65 Add Members to the Roll (paste/upload)\u2026', menuFn_('showMemberRollImportDialog'))
       .addItem('Merge Duplicate Members Now', menuFn_('dedupeMemberRollNow'))
+      // The by-hand half (99zzt): two records staff KNOW are one person — a
+      // misspelling, a first name only, a guest who became a member. Never
+      // automatic, because couples share a phone and an email here.
+      .addItem('\ud83e\udde9 Merge Two Members\u2026', menuFn_('showMemberMergeDialog'))
       // The same job one tab over, and deliberately NOT the same shape: a
       // duplicate on the roll is a person listed twice and safe to fold, a
       // duplicate REGISTRATION is a record of something that happened, so this
