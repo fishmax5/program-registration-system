@@ -144,7 +144,7 @@ const titleCases = [
   ['Watercolor Class: topic* w/Carol Kardon', 'Watercolor w/ Carol Kardon', 'Watercolor Class w/ Carol Kardon'],
   [' Art in Nature Club - topic:? with Jane Shafterr', 'Art in Nature Club w/ Jane Shafter', 'Art in Nature Club w/ Jane Shafter'],
   ['Guided Meditation (Z) zoom', 'Guided Meditation', 'Guided Meditation'],
-  ['Health Zoom with Marisa', 'Health w/ Marisa', 'Health Zoom w/ Marisa'],
+  ['Health Zoom with Marisa', 'Health Talk w/ Marisa', 'Health Talk w/ Marisa'],
   ['NEW American History through Film with Bob Bond Film: ?*', 'NEW American History through Film w/ Bob Bond', 'NEW American History through Film w/ Bob Bond'],
   ['Ashbridge Art in Nature Club', 'Art in Nature Club', 'Art in Nature Club']
 ];
@@ -248,11 +248,11 @@ const qrHash = m => crypto.createHash('sha256').update(Array.from(m, r => Array.
 
 // 8. FIT ---------------------------------------------------------------------
 check('fit: shrinks, stops at the floor, and reports overflow', () => {
-  const few = P.printFitCell_(['10:00–11:00 Chair Yoga'], [], 187, 96, {});
+  const few = P.printFitCell_([{ text: '10:00–11:00 Chair Yoga', red: false }], 187, 96, {});
   assert.strictEqual(few.size, MONTHLY.maxSize);
   assert.ok(few.fits);
-  const many = Array.from({ length: 14 }, (_, i) => `1:00–2:00 Program number ${i} with a long name`);
-  const crowded = P.printFitCell_(many, [], 187, 96, { floor: MONTHLY.floorSize });
+  const many = Array.from({ length: 14 }, (_, i) => ({ text: `1:00–2:00 Program number ${i} with a long name`, red: false }));
+  const crowded = P.printFitCell_(many, 187, 96, { floor: MONTHLY.floorSize });
   assert.strictEqual(crowded.size, MONTHLY.floorSize);
   assert.ok(crowded.overflow && !crowded.fits);
   crowded.lines.forEach(l => assert.ok(P.printTextWidth_(l.text, crowded.size) <= 187 + 1e-6 || !/\s/.test(l.text)));
@@ -385,7 +385,7 @@ check('phone slides: one set per week, large plain text, a cover, and a split pa
   const next = names.filter(n => /^phone-ashbridge-2026-12-21-/.test(n)).map(get).join('');
   assert.ok(/Monday to Thursday, Dec 21–24<\/text>/.test(next), 'closed days in a row share a block');
   // Program text is 34px.
-  assert.ok(/font-size="34"[^>]*>Bingocise<\/text>/.test(all), '34px program text');
+  assert.ok(/font-size="34"[^>]*>Bingocize<\/text>/.test(all), '34px program text');
   // Zips for the set, dated and fixed, named for the phone's photos.
   const zips = built.manifest.zips;
   const dated = zips.find(z => z.name === 'phone-ashbridge-2026-12-14.zip');
@@ -483,12 +483,12 @@ check('single calendar mode: both sites on one calendar, labelled (Max, Dec 15)'
   assert.strictEqual(built.manifest.single, 'Ashbridge');
   const month = file('monthly-ashbridge-2026-12.svg').content;
   const words = month.replace(/<\/text>/g, ' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
-  assert.ok(words.includes('Book Club @ Narberth'), 'labelled');
-  assert.ok(words.includes('Bingocise') && !words.includes('Bingocise @'), 'host lines unlabelled');
+  assert.ok(words.includes('Book Club [At Narberth]'), 'labelled');
+  assert.ok(words.includes('Bingocize') && !words.includes('Bingocize [At'), 'host lines unlabelled');
   // A hybrid Narberth program is one line, not a Zoom line plus a Narberth line.
   assert.strictEqual((words.match(/Creative Writing/g) || []).length, 1, 'hybrid once');
-  assert.ok(/Creative Writing \(H\) @ Narberth/.test(words), 'hybrid labelled');
-  assert.ok(words.includes('Guided Meditation (Z)') && !words.includes('Guided Meditation (Z) @'), 'Zoom unlabelled');
+  assert.ok(/Creative Writing \(H\) \[At Narberth\]/.test(words), 'hybrid labelled');
+  assert.ok(words.includes('Guided Meditation (Z)') && !words.includes('Guided Meditation (Z) [At'), 'Zoom unlabelled');
   assert.ok(/Narberth Closed/.test(words), 'other site closure as a red line');
   // The website's Narberth link shows the shared calendar.
   assert.strictEqual(file('monthly-narberth-this-month.svg').content, file('monthly-ashbridge-this-month.svg').content);
@@ -496,7 +496,7 @@ check('single calendar mode: both sites on one calendar, labelled (Max, Dec 15)'
   const phone = built.files.filter(f => /^phone-ashbridge-2026-12/.test(f.name)).map(f => f.content).join('');
   assert.ok(phone.includes('>At Narberth</text>') && phone.includes('>At Narberth, in person + Zoom</text>'));
   assert.ok(phone.includes('Friday, December 18: Narberth only (Floor Repair)'));
-  assert.ok(file('weekly-ashbridge-2026-12-14.svg').content.includes('Book Club @ Narberth'));
+  assert.ok(file('weekly-ashbridge-2026-12-14.svg').content.replace(/<[^>]+>/g, '').includes('Book Club [At Narberth]'));
   // Off by default; a bad name never saves.
   assert.strictEqual(P.readPrintSchedulesSettings_().singleCalendar, '');
   assert.strictEqual(P.savePrintSchedulesSettings_({ singleCalendar: 'Elsewhere' }).ok, false);
@@ -507,6 +507,105 @@ check('single calendar mode: both sites on one calendar, labelled (Max, Dec 15)'
 check('flyer weeks: this week on a weekday, next week on a weekend', () => {
   assert.deepStrictEqual(Array.from(P.printFlyerWeeks_('2026-12-16')), ['2026-12-14', '2026-12-21']);
   assert.deepStrictEqual(Array.from(P.printFlyerWeeks_('2026-12-13')), ['2026-12-14', '2026-12-21']);
+});
+
+check('legibility review: tags, Zoom in words, time order, contrast, QR labels, text version (Max, Dec 16)', () => {
+  // One tag style, at the end; status before the week count; Invite Only; Bingocize.
+  assert.strictEqual(P.printStandardTitle_('Bingocise (Week 3/10)', '', 'weekly'), 'Bingocize [Week 3 of 10]');
+  assert.strictEqual(P.printStandardTitle_("Friday T'ai Chi [No Registration]", '', 'weekly'), 'T’ai Chi 2 [Invite Only]');
+  assert.strictEqual(P.printStandardTitle_("T'ai Chi with Commitment [Waitlisting] [Week 14 of 15]", '', 'weekly'),
+    'Intro to T’ai Chi [Waitlisting] [Week 14 of 15]');
+  assert.strictEqual(P.printStandardTitle_('[OFFSITE @ PALM] Chair Yoga w/ Roe', 'PALM, Ardmore, PA', 'weekly'), 'Chair Yoga w/ Roe [Offsite @ PALM]');
+  // The site is named once.
+  assert.strictEqual(P.printItemDisplay_({ title: 'Holiday Luncheon in Narberth', at: 'Narberth', red: false, zoom: false, hybrid: false }),
+    'Holiday Luncheon [At Narberth]');
+  const ev = [
+    at('Ashbridge', '2026-12-17', '11:00', '12:00', 'Knit & Chat'),
+    at('Ashbridge', '2026-12-17', '10:00', '12:00', '*No Glee Club Rehearsal'),
+    at('Ashbridge', '2026-12-17', '13:00', '14:00', 'Mat Yoga'),
+    at('Zoom', '2026-12-16', '10:30', '11:30', 'Creative Writing')
+  ];
+  const plan = P.printSitePlan_(ev, 'Ashbridge', '2026-12-14', '2026-12-18', 'weekly');
+  assert.deepStrictEqual(Array.from(plan.days['2026-12-17'], i => i.title), ['No Glee Club', 'Knit & Chat', 'Mat Yoga'], 'notices in time order');
+  const built = P.printBuildScheduleFiles_(ev, '2026-12-13', { allLinksUrl: 'https://example.org/links', appealUrl: 'https://example.org/give' });
+  const file = n => built.files.find(f => f.name === n).content;
+  const flyer = file('weekly-ashbridge-2026-12-14.svg');
+  assert.ok(flyer.replace(/<[^>]+>/g, '').includes('Creative Writing w/ Kath Hubbard [Zoom]'), 'Zoom in words');
+  assert.ok(/<tspan font-weight="normal" fill="#4f5c5a">\[Zoom\]<\/tspan>/.test(flyer), 'tags lighter than titles');
+  assert.ok(!/<circle/.test(flyer), 'no dots');
+  assert.ok(/<text [^>]*font-size="24"(?![^>]*italic)[^>]*>A daytime community center<\/text>/.test(flyer) && !/letter-spacing="3.15"/.test(flyer), 'plain tagline');
+  assert.ok(flyer.includes('#2f7a1f') && flyer.includes('#6b5220'), 'AA colors');
+  assert.ok(flyer.includes('>Annual Appeal</text>') && flyer.includes('>All Our Links</text>'), 'every code labelled');
+  // Monthly: the cancelled line sits at its time.
+  const month = file('monthly-ashbridge-2026-12.svg').replace(/<\/text>/g, '\n').replace(/<[^>]+>/g, '');
+  assert.ok(month.indexOf('10:00–12:00 No Glee') >= 0 && month.indexOf('10:00–12:00 No Glee') < month.indexOf('11:00–12:00 Knit'), 'monthly time order');
+  // Text version, linked from the gallery with alt text that says what each picture is.
+  const text = file('schedule-text.html');
+  assert.ok(text.includes('id="ashbridge-this-week"') && text.includes('10:00 AM to 12:00 PM: Cancelled, Glee Club'));
+  assert.ok(text.includes('Creative Writing w/ Kath Hubbard (on Zoom)'));
+  const page = file('index.html');
+  assert.ok(page.includes('href="schedule-text.html#ashbridge-this-week"') && page.includes('weekly schedule flyer, Week of December 14'));
+  assert.ok(page.includes('data-text="schedule-text.html#ashbridge-this-month"'));
+});
+
+check('wording sheet: titles, tags, labels and hides change every design the same way (Max, Dec 16)', () => {
+  // The calendars now say [Enrollment Closed] for Friday T'ai Chi; print that.
+  assert.strictEqual(P.printStandardTitle_("Friday T'ai Chi [Enrollment Closed]", '', 'weekly'), 'T’ai Chi 2 [Enrollment Closed]');
+  const ev = [
+    at('Ashbridge', '2026-12-15', '13:00', '14:00', 'Bingocise (Week 3/10)'),
+    at('Ashbridge', '2026-12-18', '10:30', '11:30', "Friday T'ai Chi [No Registration]"),
+    at('Ashbridge', '2026-12-16', '11:00', '12:00', 'Knit & Chat'),
+    at('Ashbridge', '2026-12-23', '11:00', '12:00', 'Knit & Chat'),
+    at('Zoom', '2026-12-17', '10:30', '11:30', 'Creative Writing'),
+    at('Narberth', '2026-12-17', '13:00', '14:00', 'Bingocise')
+  ];
+  const wording = [
+    { type: 'Title', find: 'Bingocize', show: 'Bingocize Fitness', site: 'Ashbridge' },
+    { type: 'Title', find: 'Creative Writing', show: 'Creative Writing [Bring a Pen]', date: '2026-12-17' },
+    { type: 'tag', find: '[Invite Only]', show: 'Enrollment Closed' },
+    { type: 'Tag', find: 'Zoom', show: '[Online]' },
+    { type: 'Tag', find: '(Z)', show: 'Online' },
+    { type: 'Label', find: 'A daytime community center', show: 'A community center' },
+    { type: 'Label', find: 'phone camera', show: '' },
+    { type: 'Hide', find: 'knit', date: '2026-12-14 to 2026-12-18' },
+    { type: 'Title', find: 'Line Dancing', show: 'x' },
+    { type: 'Tilte', find: 'oops' },
+    { type: '', find: 'An example row, switched off' }
+  ];
+  const settings = { sites: ['Ashbridge', 'Narberth'], weeklySites: ['Ashbridge'], allLinksUrl: 'https://example.org/links', wording };
+  const built = P.printBuildScheduleFiles_(ev, '2026-12-13', settings);
+  const file = n => built.files.find(f => f.name === n).content;
+  const words = n => file(n).replace(/<\/text>/g, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&');
+  const flyer = words('weekly-ashbridge-2026-12-14.svg');
+  assert.ok(flyer.includes('Bingocize Fitness [Week 3 of 10]'), 'a Title row changes just the words');
+  assert.ok(flyer.includes('T’ai Chi 2 [Enrollment Closed]') && !flyer.includes('Invite Only'), 'a Tag row renames the tag');
+  const flat = flyer.replace(/\n/g, ' ');
+  assert.ok(flat.includes('Creative Writing w/ Kath Hubbard [Online] [Bring a Pen]'), 'Zoom tag renamed, and brackets in Show instead add a tag');
+  assert.ok(flyer.includes('A community center') && !flyer.includes('A daytime'), 'a Label row replaces a line');
+  assert.ok(!flyer.includes('phone camera'), 'a blank Label hides the line');
+  assert.ok(!flyer.includes('Knit'), 'a Hide row leaves the program off that week');
+  assert.ok(words('weekly-ashbridge-2026-12-21.svg').includes('Knit & Chat'), 'but only on its dates');
+  // The same change on the monthly, the phone slides and the text version.
+  const month = words('monthly-ashbridge-2026-12.svg').replace(/\n/g, ' ');
+  assert.ok(month.includes('Bingocize Fitness') && month.includes('Writing (Online)') && !month.includes('Writing (Z)'), 'monthly agrees');
+  const phones = built.files.filter(f => /^phone-ashbridge-2026-12-14-/.test(f.name)).map(f => f.content).join('');
+  assert.ok(phones.includes('Bingocize Fitness') && phones.includes('enrollment closed'), 'phone slides agree');
+  const text = file('schedule-text.html');
+  assert.ok(text.includes('Bingocize Fitness (Week 3 of 10)') && text.includes('(Enrollment Closed)'), 'text version agrees');
+  // The site column: Narberth keeps the calendar's name.
+  const narb = words('monthly-narberth-2026-12.svg');
+  assert.ok(narb.includes('Bingocize') && !narb.includes('Fitness'));
+  // Rows that change nothing, or can't be read, are listed; switched-off rows are not.
+  const notes = built.manifest.checks.filter(c => /^Wording sheet/.test(c.title));
+  assert.deepStrictEqual(Array.from(notes, c => c.why).sort(), ['Type should be Title, Tag, Label or Hide', 'wording row matched nothing']);
+  assert.ok(!notes.some(c => /example/.test(c.title)));
+  // No sheet, no change; the rows hold for one build only.
+  const plain = P.printBuildScheduleFiles_(ev, '2026-12-13', { sites: ['Ashbridge'], weeklySites: ['Ashbridge'] });
+  assert.ok(plain.files.find(f => f.name === 'weekly-ashbridge-2026-12-14.svg').content.includes('A daytime community center'));
+  // The menu item and its usage wrapper; the publish build reads the sheet.
+  assert.ok(/menuFn_\('setUpPrintWordingSheet'\)/.test(src));
+  assert.strictEqual(typeof P.menu_setUpPrintWordingSheet, 'function');
+  assert.ok(/wording: readPrintWording_\(\)/.test(src));
 });
 
 if (failures) { console.log(`${failures} failing`); process.exit(1); }
