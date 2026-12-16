@@ -209,7 +209,8 @@ function renderClubMembersSheet(allRows) {
  * PAST sessions are never filled in either. A membership says where someone is
  * expected, not where they were; back-filling would invent attendance history.
  */
-function applyClubRosterCatchup(registryIndex, protectedKeys, existingRowIndex, orderAheadDays, newRows) {
+function applyClubRosterCatchup(registryIndex, protectedKeys, existingRowIndex, orderAheadDays, newRows,
+    formlessSessions) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_NAMES.CLUB_MEMBERS);
   if (!sheet) return 0;
@@ -223,9 +224,26 @@ function applyClubRosterCatchup(registryIndex, protectedKeys, existingRowIndex, 
   // (addStandingListMember()) is attached to programs the public form never
   // offered to join. Nothing widens as a result: a person is still booked only
   // into programs somebody deliberately put them on.
+  //
+  // AND THE SESSIONS WITH NO FORM (formlessSessions, buildFormlessSessionEntries
+  // in 27). A standing list is the ONLY way onto an invitation-only class
+  // tagged [No Registration] — and the way the regulars of a Zoom class with no
+  // form were always meant to be kept (addStandingListMember(), 38) — so a
+  // session nobody can register for is exactly where it has to keep working.
+  // The index alone holds only sessions that have a form. One entry per
+  // Event_ID either way, so a session that somehow appears in both is booked
+  // once.
   const sessionsByClub = {};
-  Object.keys(registryIndex).forEach(k => {
-    const entry = registryIndex[k];
+  const seenEventIds = new Set();
+  const allSessions = Object.keys(registryIndex).map(k => registryIndex[k])
+    .concat(Array.isArray(formlessSessions) ? formlessSessions : []);
+  allSessions.forEach(entry => {
+    if (!entry) return;
+    const eventId = String(entry.eventId || '').trim();
+    if (eventId) {
+      if (seenEventIds.has(eventId)) return;
+      seenEventIds.add(eventId);
+    }
     // NEVER AN APPOINTMENT SESSION. A standing place means "book me into every
     // one of these"; on a [Personalized Assistance] program that would hand
     // one person a slot in every Wills afternoon for the rest of the year and

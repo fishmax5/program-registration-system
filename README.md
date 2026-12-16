@@ -371,4 +371,5 @@ node tests/form_replacement_guard.test.js
 node tests/form_link_doctor.test.js
 node tests/check_in_page.test.js
 node tests/walk_in_page.test.js
+node tests/standing_list_formless_sessions.test.js
 ```

@@ -87,6 +87,10 @@ function runRegistrationImportPhase(sync) {
   // What each session is already holding, so this run's waitlist decisions
   // start from the truth rather than from zero — see seedRegistryOccupancy().
   seedRegistryOccupancy(registryIndex, existingRows);
+  // The sessions with no form, which the index leaves out — only the standing
+  // lists read these. See buildFormlessSessionEntries().
+  const formlessSessions = buildFormlessSessionEntries(registrySheet);
+  seedRegistryOccupancy(formlessSessions, existingRows);
 
   // THE WORK LIST IS THE PLAN'S, not this execution's. A first slice writes it
   // down; a resume slice reads what is left of it. Recomputing it here would
@@ -285,7 +289,8 @@ function runRegistrationImportPhase(sync) {
   // form now covers it. This is the step that makes a membership outlive the
   // form it was created on — see applyClubRosterCatchup().
   sync.step('catching up club members', () =>
-    applyClubRosterCatchup(registryIndex, protectedKeys, existingRowIndex, orderAheadDays, newRows));
+    applyClubRosterCatchup(registryIndex, protectedKeys, existingRowIndex, orderAheadDays, newRows,
+      formlessSessions));
 
   // BEFORE the tab is rewritten: a Dropped or Waitlisted tick the office made
   // on All_Registrants (the staff tick columns, 99zze) is a cancellation or a
@@ -424,46 +429,7 @@ function buildRegistryIndex(registrySheet) {
     const cleanTitle = row[map['Clean_Title']] || '';
     const opts = labelOptionsByForm[formId] || {};
     const label = formatSessionLabel(eventDate, location, opts.showLocation, cleanTitle, opts.showTitle);
-    const isClub = isClubColumnValue(row[map['Club']]);
-    index[`${formId}|${label}`] = {
-      formId,
-      eventId: row[map['Event_ID']],
-      maxCapacity: Number(row[map['Max_Capacity']]) || 0,
-      // "This session takes nobody else, whatever the number beside it says."
-      // Read per SESSION, like the capacity it overrides — see
-      // WAITLIST_ONLY_TAG and processFormResponse(). Absent on a workbook still
-      // on the old layout, which reads as false: the column is the only place
-      // this is ever stated, so a missing one states nothing.
-      waitlistOnly: map['Waitlist_Only'] !== undefined &&
-        isWaitlistOnlyColumnValue(row[map['Waitlist_Only']]),
-      eventDate,
-      // What the session's clock time reads as on the registrant rows built
-      // from this entry — see formatTimeRange().
-      eventTime: formatTimeRange(eventDate, map['Event_End'] === undefined ? '' : row[map['Event_End']]),
-      // The three facts an APPOINTMENT booking needs and a date booking never
-      // asks for: where the session ends (so its slots can be re-derived), how
-      // long one slot is, and whether the program limits repeat visits. All
-      // three are '' / 0 on every ordinary session — see ASSISTANCE_TAG.
-      eventEnd: map['Event_End'] === undefined ? null : coerceDate(row[map['Event_End']]),
-      slotMinutes: map['Slot_Minutes'] === undefined ? 0 : (Number(row[map['Slot_Minutes']]) || 0),
-      maxPerMonth: map['Max_Per_Month'] === undefined ? 0 : (Number(row[map['Max_Per_Month']]) || 0),
-      isAssistance: map['Personalized_Assistance'] !== undefined &&
-        isAssistanceColumnValue(row[map['Personalized_Assistance']]),
-      location,
-      cleanTitle,
-      isClub,
-      // A club's roster is keyed by the PROGRAM, which is why this is computed
-      // per session rather than per form — see computeClubKey().
-      clubKey: isClub ? computeClubKey(cleanTitle, location, sharedFormIds.has(formId)) : '',
-      // THE SAME KEY, COMPUTED FOR EVERY SESSION. A standing place on a
-      // program is a Club_Members row, and staff can now add one from the
-      // desk to a program that carries no [Club] tag at all (see
-      // addStandingListMember()) — a Zoom class whose regulars have never
-      // filled in a form is the case this was asked for. So the roster is
-      // matched against this, and `isClub` goes on meaning only what it ever
-      // meant: whether the public FORM offers to join.
-      programKey: computeClubKey(cleanTitle, location, sharedFormIds.has(formId))
-    };
+    index[`${formId}|${label}`] = sessionRegistryEntry_(row, map, formId, eventDate, sharedFormIds);
     // THE OTHER SPELLING OF THIS SESSION'S LABEL — with the location if the
     // form's labels leave it off, without it if they carry it. Collected here
     // and resolved below.
@@ -476,6 +442,97 @@ function buildRegistryIndex(registrySheet) {
   });
   attachRegistryLabelAliases_(index, altLabels);
   return index;
+}
+
+/**
+ * ONE SESSION ROW AS THE IMPORT SEES IT — the entry buildRegistryIndex() files
+ * under "Form_ID|label", and the same entry buildFormlessSessionEntries()
+ * returns for a session that has no form. Built in one place so the two can
+ * never disagree about what a session is (its program key above all, which is
+ * what a standing list is matched against).
+ */
+function sessionRegistryEntry_(row, map, formId, eventDate, sharedFormIds) {
+  const location = row[map['Location']] || '';
+  const cleanTitle = row[map['Clean_Title']] || '';
+  const isClub = isClubColumnValue(row[map['Club']]);
+  return {
+    formId,
+    eventId: row[map['Event_ID']],
+    maxCapacity: Number(row[map['Max_Capacity']]) || 0,
+    // "This session takes nobody else, whatever the number beside it says."
+    // Read per SESSION, like the capacity it overrides — see
+    // WAITLIST_ONLY_TAG and processFormResponse(). Absent on a workbook still
+    // on the old layout, which reads as false: the column is the only place
+    // this is ever stated, so a missing one states nothing.
+    waitlistOnly: map['Waitlist_Only'] !== undefined &&
+      isWaitlistOnlyColumnValue(row[map['Waitlist_Only']]),
+    eventDate,
+    // What the session's clock time reads as on the registrant rows built
+    // from this entry — see formatTimeRange().
+    eventTime: formatTimeRange(eventDate, map['Event_End'] === undefined ? '' : row[map['Event_End']]),
+    // The three facts an APPOINTMENT booking needs and a date booking never
+    // asks for: where the session ends (so its slots can be re-derived), how
+    // long one slot is, and whether the program limits repeat visits. All
+    // three are '' / 0 on every ordinary session — see ASSISTANCE_TAG.
+    eventEnd: map['Event_End'] === undefined ? null : coerceDate(row[map['Event_End']]),
+    slotMinutes: map['Slot_Minutes'] === undefined ? 0 : (Number(row[map['Slot_Minutes']]) || 0),
+    maxPerMonth: map['Max_Per_Month'] === undefined ? 0 : (Number(row[map['Max_Per_Month']]) || 0),
+    isAssistance: map['Personalized_Assistance'] !== undefined &&
+      isAssistanceColumnValue(row[map['Personalized_Assistance']]),
+    location,
+    cleanTitle,
+    isClub,
+    // A club's roster is keyed by the PROGRAM, which is why this is computed
+    // per session rather than per form — see computeClubKey().
+    clubKey: isClub ? computeClubKey(cleanTitle, location, sharedFormIds.has(formId)) : '',
+    // THE SAME KEY, COMPUTED FOR EVERY SESSION. A standing place on a
+    // program is a Club_Members row, and staff can now add one from the
+    // desk to a program that carries no [Club] tag at all (see
+    // addStandingListMember()) — a Zoom class whose regulars have never
+    // filled in a form is the case this was asked for. So the roster is
+    // matched against this, and `isClub` goes on meaning only what it ever
+    // meant: whether the public FORM offers to join.
+    programKey: computeClubKey(cleanTitle, location, sharedFormIds.has(formId))
+  };
+}
+
+/**
+ * THE SESSIONS buildRegistryIndex() LEAVES OUT: the ones with no Form_ID.
+ *
+ * The index is keyed by form, because it exists to match a form's responses
+ * back to a session, and a session nobody can register for has no responses
+ * to match. That was right for the index and wrong for the one other thing
+ * that read it: applyClubRosterCatchup() (41) took its list of sessions from
+ * the index too, so a standing list on a [No Registration] program booked
+ * nobody into any date written after the tag went on. The rows written
+ * BEFORE the tag keep their Form_ID (updateRegistrationLinkCells, 23) and so
+ * kept working, which is why it went unnoticed: an invitation-only class that
+ * took its form down in December stayed booked through February and then
+ * went quiet from March, when the sync first wrote dates with no form.
+ *
+ * Returned as a plain list, NOT merged into the index, because a dozen callers
+ * walk Object.keys(registryIndex) as "the sessions on this form", and a
+ * form-less session filed under "|label" would be counted on a form it is not
+ * on. One entry per Event_ID, past sessions included (the catch-up skips those
+ * itself, as it does for the index's).
+ */
+function buildFormlessSessionEntries(registrySheet) {
+  const headers = HEADERS.All_Program_Sessions;
+  const rows = getSectionedRows(registrySheet, headers, 'Event_ID');
+  const map = getIndexMap(headers);
+  const sharedFormIds = getSharedFormIdSet();
+  const seen = new Set();
+  const entries = [];
+  rows.forEach(row => {
+    if (String(row[map['Form_ID']] || '').trim()) return;
+    const eventId = String(row[map['Event_ID']] || '').trim();
+    if (!eventId || seen.has(eventId)) return;
+    const eventDate = coerceDate(row[map['Event_Date']]);
+    if (!eventDate) return;
+    seen.add(eventId);
+    entries.push(sessionRegistryEntry_(row, map, '', eventDate, sharedFormIds));
+  });
+  return entries;
 }
 
 /**
