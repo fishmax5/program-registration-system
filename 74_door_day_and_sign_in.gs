@@ -796,6 +796,45 @@ function walkInSignIn(payload) {
     }
   });
 
+  // A TICK THE DAY READ DID NOT FIND. The tablet only offers programs it read
+  // off the workbook, so a ticked value missing from day.programs is almost
+  // always a read that landed while another run was rewriting the tabs, not a
+  // program that is gone. The loop above silently skipped such a tick, so a
+  // sign-in whose every tick went missing wrote nothing, said nothing about
+  // why, and was reported at once as a refusal (Dec 16 2026: Ken Murray at
+  // Chess Instruction and Sharon A. Nardelli at Advanced Stitch Club, both
+  // registered, both mailed as "Nothing was recorded" with no notes).
+  //
+  // So each one is tried through the write path, which finds the session and
+  // the row for itself under the lock. register: false, because the day read
+  // cannot say whether this person is on the list, and a walk-in row is the
+  // judgement the full pass makes. If that finds nothing, the tick gets a line
+  // of its own and the sign-in is NOT a refusal (sawUnmatched below): the
+  // retry queue tries the whole sign-in again on a fresh read, which is the
+  // case that gets the walk-in row right.
+  let sawUnmatched = false;
+  const dayValues = day.programs.map(program => program.value);
+  wanted.filter(value => value && dayValues.indexOf(value) === -1).forEach(value => {
+    const res = mark({
+      ledgerSource: LEDGER_SOURCES.DOOR,
+      location,
+      session: value,
+      name,
+      attended: true,
+      register: false
+    });
+    if (res && res.ok) {
+      done++;
+      lines.push(res.message);
+      return;
+    }
+    if (res && res.busy) return;
+    sawUnmatched = true;
+    const title = String(value).split(LOCATION_LABEL_SEPARATOR)[0] || value;
+    lines.push(`⚠️ ${title} was not on the list read just now, so nothing was recorded for it yet.` +
+      (res && res.message ? ` (${res.message})` : ''));
+  });
+
   if (wantsLunch) {
     const dish = day.lunch.dish ? ` (${day.lunch.dish})` : '';
     if (person && person.lunchRegistered) {
@@ -929,7 +968,7 @@ function walkInSignIn(payload) {
     ? `✅ Signed in — ${name}.`
     : `⚠️ Nothing was recorded for ${name}. Read the notes below, or ask a staff member.`;
   log(`walkInSignIn: ${message} ${lines.join(' | ')}`);
-  return { ok: !!done, message, lines, name, refused: !done && !sawBusy };
+  return { ok: !!done, message, lines, name, refused: !done && !sawBusy && !sawUnmatched };
 }
 
 /**
