@@ -395,6 +395,7 @@ const PRINT_CLOSURE = /\bclos(?:ed|ure|ing)\b/i;
 // Sign-up status tags as printed, first match wins. Friday T'ai Chi is invite
 // only (Dec 16): its dates carry [No Registration], printed as Invite Only.
 const PRINT_STATUS_TAGS = [['no registration', 'Invite Only'], ['invite only', 'Invite Only'],
+  ['enrollment closed', 'Enrollment Closed'],
   ['current students only', 'Current Students Only'], ['waitlisting', 'Waitlisting'], ['open to all', 'Open to All']];
 const PRINT_KEEP_TAGS = { 'time change': '[Time Change]', waitlist: '[Waitlist]' };
 // Every tag sits at the end of the title in [square brackets] and is drawn
@@ -525,7 +526,10 @@ function printItemDisplay_(item, mode) {
   const how = item.red ? '' : mode === 'monthly'
     ? (item.hybrid ? '(H)' : item.zoom ? '(Z)' : '')
     : (item.hybrid ? '[Also on Zoom]' : item.zoom ? '[Zoom]' : '');
-  return [words, how, tags, item.at ? `[At ${item.at}]` : ''].filter(Boolean).join(' ');
+  // The wording sheet's Tag rows rename these printed tags too.
+  const site = item.at || item.site;
+  return [words, printWordTag_(how, site, item.day), tags,
+    item.at ? printWordTag_(`[At ${item.at}]`, site, item.day) : ''].filter(Boolean).join(' ');
 }
 
 /**
@@ -615,6 +619,148 @@ function printClosureText_(raw) {
 // The model: one site's days, with closures, (Z)/(H), cancellations
 // ----------------------------------------------------------------------------
 
+// ----------------------------------------------------------------------------
+// Max's wording sheet (Dec 16: "spot change labels, tags, etc, in a consistent
+// way to overwrite the auto gen text"). One list of rows, read from the sheet
+// "Printed Schedule Wording", applied in one place so the weekly flyer, the
+// monthly calendar, the phone slides and the text version all agree.
+//   Title  Find words in a program's name; Show instead replaces just those
+//          words (blank deletes them). [Tags] in Show instead are added.
+//   Tag    Rename a tag ([Invite Only], [Zoom], (Z)); a blank Show instead drops it.
+//   Label  Replace a whole line of the design's own words (the tagline, the
+//          key, a QR caption, a footer line); blank hides the line.
+//   Hide   Leave any program whose name has Find off the printed schedules.
+// Site (blank = both) and Date (blank = always; one day, or "from to") narrow a row.
+// The first matching row of each type wins. Rows that change nothing are listed
+// in the gallery's notes so a typo doesn't go unnoticed.
+// ----------------------------------------------------------------------------
+let PRINT_WORDING = null;
+const PRINT_WORDING_TYPES = ['title', 'tag', 'label', 'hide'];
+
+/** A day key from a sheet value: Date, "2026-12-18" or "12/18/2026". */
+function printWordingDay_(v) {
+  if (v instanceof Date || (v && typeof v.getFullYear === 'function')) {
+    return printDayKey_(v.getFullYear(), v.getMonth() + 1, v.getDate());
+  }
+  const s = String(v || '').trim();
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
+  if (m) return printDayKey_(Number(m[1]), Number(m[2]), Number(m[3]));
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
+  if (m) return printDayKey_(Number(m[3]), Number(m[1]), Number(m[2]));
+  return null;
+}
+
+/** Rows ({type, find, show, site, date, row}) into rules, and rows it couldn't read. */
+function printCompileWording_(rows) {
+  const W = { title: [], tag: [], label: [], hide: [], bad: [], at: null };
+  (rows || []).forEach((r, i) => {
+    const type = String(r.type || '').trim().toLowerCase();
+    const find = String(r.find == null ? '' : r.find).trim();
+    if (!type) return; // a row with no Type is switched off (the example rows)
+    const row = r.row || i + 2;
+    const where = `row ${row}`;
+    if (PRINT_WORDING_TYPES.indexOf(type) < 0) { W.bad.push({ where, find, why: 'Type should be Title, Tag, Label or Hide' }); return; }
+    if (!find) { W.bad.push({ where, find: r.show || '', why: 'Find is empty' }); return; }
+    const siteText = String(r.site || '').trim();
+    const site = !siteText || /^(all|both)$/i.test(siteText) ? ''
+      : Object.keys(PRINT_SITE_INFO).filter(s => s.toLowerCase() === siteText.toLowerCase())[0];
+    if (site === undefined) { W.bad.push({ where, find, why: 'Site should be Ashbridge, Narberth or blank' }); return; }
+    let from = '', to = '';
+    const dateText = r.date instanceof Date ? r.date : String(r.date == null ? '' : r.date).trim();
+    if (dateText instanceof Date || dateText) {
+      const parts = dateText instanceof Date ? [dateText] : dateText.split(/\s+(?:to|through|-|–)\s+/i);
+      from = printWordingDay_(parts[0]);
+      to = parts[1] ? printWordingDay_(parts[1]) : from;
+      if (!from || !to) { W.bad.push({ where, find, why: 'Date should look like 2026-12-18, or 2026-12-14 to 2026-12-31' }); return; }
+    }
+    const tagKey = s => String(s).trim().replace(/^[[(]\s*|\s*[\])]$/g, '').toLowerCase();
+    W[type].push({
+      type, row, find, low: type === 'tag' ? tagKey(find) : find.toLowerCase().replace(/\s+/g, ' '),
+      show: String(r.show == null ? '' : r.show).trim(), site, from, to, used: false
+    });
+  });
+  return W;
+}
+
+function printWordingApplies_(rule, site, day) {
+  if (rule.site && site && rule.site !== site) return false;
+  if (rule.from && day && (day < rule.from || day > rule.to)) return false;
+  return true;
+}
+
+/** True when a Hide row covers this program (raw calendar title or printed words). */
+function printWordingHides_(raw, title, site, day) {
+  if (!PRINT_WORDING) return false;
+  const words = printTitleWords_(title).toLowerCase(), rawLow = String(raw || '').toLowerCase();
+  const rule = PRINT_WORDING.hide.filter(r => printWordingApplies_(r, site, day) &&
+    (words.indexOf(r.low) >= 0 || rawLow.indexOf(r.low) >= 0))[0];
+  if (rule) rule.used = true;
+  return !!rule;
+}
+
+/** A tag as printed ("[Zoom]", "(Z)") after Tag rows; '' when a row drops it. */
+function printWordTag_(tag, site, day) {
+  if (!PRINT_WORDING || !tag) return tag;
+  const round = /^\(/.test(tag);
+  const key = String(tag).trim().replace(/^[[(]\s*|\s*[\])]$/g, '').toLowerCase();
+  const rule = PRINT_WORDING.tag.filter(r => r.low === key && printWordingApplies_(r, site, day))[0];
+  if (!rule) return tag;
+  rule.used = true;
+  const inner = rule.show.replace(/^[[(]\s*|\s*[\])]$/g, '');
+  if (!inner) return '';
+  return round ? `(${inner})` : `[${inner}]`;
+}
+
+/**
+ * A program's printed title after Title and Tag rows. Title rows match the
+ * printed words first, then the calendar's own title (when the printer has
+ * already reworded it, the whole name is replaced).
+ */
+function printWordTitle_(title, raw, site, day) {
+  if (!PRINT_WORDING) return title;
+  let words = printTitleWords_(title);
+  let tags = String(title).match(/\[[^\]]*\]/g) || [];
+  const rule = PRINT_WORDING.title.filter(r => printWordingApplies_(r, site, day) &&
+    (words.toLowerCase().indexOf(r.low) >= 0 || String(raw || '').toLowerCase().indexOf(r.low) >= 0))[0];
+  if (rule) {
+    rule.used = true;
+    const esc = rule.find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const re = new RegExp(esc, 'gi');
+    words = new RegExp(esc, 'i').test(words) ? words.replace(re, () => rule.show) : rule.show;
+    const added = words.match(/\[[^\]]*\]/g) || [];
+    words = printTitleWords_(words).replace(/\s+/g, ' ').replace(/^[\s–:-]+|[\s–:-]+$/g, '').trim();
+    const have = tags.map(t => t.toLowerCase());
+    tags = added.filter(t => have.indexOf(t.toLowerCase()) < 0).concat(tags);
+  }
+  tags = tags.map(t => printWordTag_(t, site, day)).filter(Boolean);
+  if (!words) return '';
+  return [words].concat(tags).join(' ');
+}
+
+/** A line of the design's own words after Label rows; '' hides it. */
+function printLabel_(text) {
+  const W = PRINT_WORDING;
+  if (!W) return text;
+  const at = W.at || {};
+  const key = String(text).replace(/\s+/g, ' ').trim().toLowerCase();
+  const rule = W.label.filter(r => r.low === key && (!r.site || !at.site || r.site === at.site) &&
+    (!r.from || !at.from || (r.from <= at.to && r.to >= at.from)))[0];
+  if (!rule) return text;
+  rule.used = true;
+  return rule.show;
+}
+
+/** Rows that changed nothing in this build, and rows it couldn't read, for the notes. */
+function printWordingChecks_() {
+  const W = PRINT_WORDING;
+  if (!W) return [];
+  const out = W.bad.map(b => ({ day: '', title: `Wording sheet ${b.where}: ${b.find}`, why: b.why }));
+  PRINT_WORDING_TYPES.forEach(type => W[type].forEach(r => {
+    if (!r.used) out.push({ day: r.from || '', title: `Wording sheet row ${r.row}: ${r.find}`, why: 'wording row matched nothing' });
+  }));
+  return out;
+}
+
 /**
  * events: [{ cal: 'Narberth'|'Ashbridge'|'Zoom', allDay, day, endDay, startMin,
  *            endMin, title, location }] — endDay is exclusive, for all-day events.
@@ -641,6 +787,12 @@ function printSitePlan_(events, site, fromKey, toKey, mode) {
     }
   });
 
+  // A Title row can reword a closure ("Center Closed For Christmas Day").
+  Object.keys(plan.closed).forEach(k => {
+    const text = printWordTitle_(plan.closed[k].text, plan.closed[k].text, site, k);
+    if (text) plan.closed[k].text = text;
+  });
+
   const twins = {};
   const mine = (events || []).filter(ev => ev.cal === site || ev.cal === 'Zoom')
     .slice().sort((a, b) => (a.cal === 'Zoom' ? 1 : 0) - (b.cal === 'Zoom' ? 1 : 0));
@@ -658,9 +810,13 @@ function printSitePlan_(events, site, fromKey, toKey, mode) {
     const base = printStandardTitle_(cls.rest, ev.location, mode);
     if (!base) return;
     const red = cls.kind === 'cancelled';
-    const key = printProgramKey_(base);
     span.forEach(day => {
       if (!inRange(day)) return;
+      // Max's wording sheet: per site and day, before twins are matched.
+      if (printWordingHides_(ev.title, base, site, day)) return;
+      const title = printWordTitle_(base, ev.title, site, day);
+      if (!title) return;
+      const key = printProgramKey_(title);
       const twinKey = `${day}|${ev.allDay ? -1 : ev.startMin}|${key}|${red}`;
       const twin = twins[twinKey];
       if (twin) {
@@ -669,7 +825,7 @@ function printSitePlan_(events, site, fromKey, toKey, mode) {
       }
       const item = {
         day, cal: ev.cal, allDay: !!ev.allDay, startMin: ev.allDay ? -1 : ev.startMin,
-        endMin: ev.allDay ? -1 : ev.endMin, title: red ? `No ${base}` : base, key, red,
+        endMin: ev.allDay ? -1 : ev.endMin, title: red ? `No ${title}` : title, key, red, site,
         zoom: ev.cal === 'Zoom', hybrid: false, raw: String(ev.title).trim()
       };
       twins[twinKey] = item;
@@ -1199,15 +1355,15 @@ function printMonthlyFooter_(settings, look) {
     out.push(printQrSvg_(url, x, qTop, q, ink));
   };
   let x = 40;
-  if (settings.allLinksUrl) { code(settings.allLinksUrl, 'WEBSITE', x); x += q + 10; }
+  if (settings.allLinksUrl) { code(settings.allLinksUrl, printLabel_('WEBSITE'), x); x += q + 10; }
   ['New Horizons', 'Always Welcomes', 'Your Donations.', 'Thank You!'].forEach((line, i) =>
-    out.push(printText_(x + 66, top + 17 + i * 14.5, line, { size: 12.5, anchor: 'middle', fill: ink })));
+    out.push(printText_(x + 66, top + 17 + i * 14.5, printLabel_(line), { size: 12.5, anchor: 'middle', fill: ink })));
   x += 132;
-  if (settings.donateUrl) code(settings.donateUrl, 'DONATE', x);
-  out.push(printText_(470, top + 30, 'Always visit the website for program', { size: 12, anchor: 'middle', fill: ink, italic: true }));
-  out.push(printText_(470, top + 46, 'details and last-minute updates', { size: 12, anchor: 'middle', fill: ink, italic: true }));
+  if (settings.donateUrl) code(settings.donateUrl, printLabel_('DONATE'), x);
+  out.push(printText_(470, top + 30, printLabel_('Always visit the website for program'), { size: 12, anchor: 'middle', fill: ink, italic: true }));
+  out.push(printText_(470, top + 46, printLabel_('details and last-minute updates'), { size: 12, anchor: 'middle', fill: ink, italic: true }));
   ['(Z) ZOOM  |  (H) HYBRID', 'PLEASE SIGN UP FOR ALL PROGRAMS AND LUNCH IN ADVANCE', 'CALL TO GET ONE ON ONE SUPPORT']
-    .forEach((line, i) => out.push(printText_(1015, top + 21 + i * 17, line,
+    .forEach((line, i) => out.push(printText_(1015, top + 21 + i * 17, printLabel_(line),
       { size: i ? 11.5 : 13, anchor: 'end', fill: i === 1 ? look.ink : ink, family: i ? undefined : PRINT_HEADER_FONT, bold: i ? undefined : false })));
   return out.join('');
 }
@@ -1314,7 +1470,7 @@ function printMonthlySvg_(plan, y, m, site, settings, layout) {
       const x = L.x0 + i * L.colW;
       out.push(printRect_(x, gridTop, L.colW, h, look.panel));
       out.push(printRect_(x, gridTop, L.colW, h, H.everyWeek, printStroke_(look.grid, 1)));
-      out.push(printText_(x + 5, gridTop + 13, 'EVERY WEEK · open days', { size: 9, fill: look.labelInk, spacing: 1 }));
+      out.push(printText_(x + 5, gridTop + 13, printLabel_('EVERY WEEK · open days'), { size: 9, fill: look.labelInk, spacing: 1 }));
       const lines = [];
       labels.forEach(l => printWrap_(l, size, width).forEach(text => lines.push({ text, red: false })));
       out.push(printDrawLines_(lines, size, x + 5, gridTop + 18, h - 22, { ink: look.ink }));
@@ -1447,8 +1603,8 @@ function printWeeklyBody_(plan, monday, site, settings, look) {
   const rangeSize = Math.min(24, 24 * 470 / printTextWidth_(range, 24, 'lato'));
   out.push(printLato_(1040, 54, range, { size: rangeSize, fill: C.soft, anchor: 'end' }));
   // The tagline in plain upright words (wide-spaced italic capitals are hard to read).
-  out.push(printLato_(1040, 92, 'A daytime community center', { size: 24, fill: C.soft, anchor: 'end' }));
-  out.push(printLato_(1040, 121, 'for active adults 55+', { size: 24, fill: C.soft, anchor: 'end' }));
+  out.push(printLato_(1040, 92, printLabel_('A daytime community center'), { size: 24, fill: C.soft, anchor: 'end' }));
+  out.push(printLato_(1040, 121, printLabel_('for active adults 55+'), { size: 24, fill: C.soft, anchor: 'end' }));
 
   // Days: cream page, a beige band on every other day (Tue, Thu), closed days tinted.
   // Spare room: a closed day takes a smaller share, and no day grows past its cap.
@@ -1468,7 +1624,7 @@ function printWeeklyBody_(plan, monday, site, settings, look) {
     const block = d.n * fit.pitch;
     let ly = y + (h - block) / 2;
     if (!d.rows.length) {
-      out.push(printLato_(L.titleX, ly + fit.pitch * 0.78, 'No programs scheduled', { size: fit.size, fill: C.legend, italic: true }));
+      out.push(printLato_(L.titleX, ly + fit.pitch * 0.78, printLabel_('No programs scheduled'), { size: fit.size, fill: C.legend, italic: true }));
     }
     d.rows.forEach(r => {
       const color = r.red ? C.red : C.ink;
@@ -1486,7 +1642,7 @@ function printWeeklyBody_(plan, monday, site, settings, look) {
 
   // Key, on the page just above the footer (Canva: y 1180). Zoom is said in
   // words on each line, not by a hollow or filled dot.
-  const key = 'Programs are in person unless tagged [Zoom] or [Also on Zoom]';
+  const key = printLabel_('Programs are in person unless tagged [Zoom] or [Also on Zoom]');
   const keySize = Math.min(24, 24 * 960 / printTextWidth_(key, 24, 'lato'));
   out.push(printTagRuns_([key]).map(runs => printRunsText_(60, 1206, runs, { size: keySize, fill: C.legend, family: PRINT_LATO },
     { weight: 'normal', fill: C.tag })).join(''));
@@ -1499,13 +1655,13 @@ function printWeeklyBody_(plan, monday, site, settings, look) {
   out.push(printText_(60, 1257, info.address, { size: addrSize, fill: '#ffffff' }));
   out.push(printText_(60, 1290, `newhorizonsseniorcenter.org  ·  ${PRINT_PHONE.replace(/^\((\d{3})\) /, '$1-')}`, { size: 21, fill: '#ffffff', bold: false }));
   out.push(printRect_(60, 1304, 380, 36, C.badge, 'rx="4"'));
-  out.push(printText_(75, 1328.5, 'Zoom link provided upon registration', { size: 19, fill: '#ffffff' }));
+  out.push(printText_(75, 1328.5, printLabel_('Zoom link provided upon registration'), { size: 19, fill: '#ffffff' }));
   // Every code says what it opens: a caption over each, and a hint to the left.
-  const give = settings.appealUrl ? [settings.appealUrl, settings.appealLabel || 'Annual Appeal']
-    : settings.donateUrl ? [settings.donateUrl, 'Donate'] : null;
+  const give = settings.appealUrl ? [settings.appealUrl, printLabel_(settings.appealLabel || 'Annual Appeal')]
+    : settings.donateUrl ? [settings.donateUrl, printLabel_('Donate')] : null;
   const codes = [];
   if (give) codes.push(give);
-  if (settings.allLinksUrl) codes.push([settings.allLinksUrl, 'All Our Links']);
+  if (settings.allLinksUrl) codes.push([settings.allLinksUrl, printLabel_('All Our Links')]);
   codes.forEach((c, i) => {
     const x = 925 - (codes.length - 1 - i) * 135;
     const capSize = Math.min(17, 17 * 116 / printTextWidth_(c[1], 17, 'lato'));
@@ -1515,8 +1671,8 @@ function printWeeklyBody_(plan, monday, site, settings, look) {
   });
   if (codes.length) {
     const x0 = 925 - (codes.length - 1) * 135;
-    out.push(printLato_(x0 - 13, 1295, 'Scan with your', { size: 19, fill: '#ffffff', anchor: 'end' }));
-    out.push(printLato_(x0 - 13, 1322, 'phone camera', { size: 19, fill: '#ffffff', anchor: 'end' }));
+    out.push(printLato_(x0 - 13, 1295, printLabel_('Scan with your'), { size: 19, fill: '#ffffff', anchor: 'end' }));
+    out.push(printLato_(x0 - 13, 1322, printLabel_('phone camera'), { size: 19, fill: '#ffffff', anchor: 'end' }));
   }
   return { body: out.join(''), notes };
 }
@@ -1557,7 +1713,7 @@ const PRINT_PHONE_SLIDES = {
 // Bracket tags in plain words; anything else in brackets is shown lower case.
 const PRINT_PHONE_TAGS = {
   'open to all': 'open to all', waitlisting: 'waiting list only', 'current students only': 'current students',
-  'invite only': 'invite only', 'time change': 'new time', waitlist: 'waiting list'
+  'invite only': 'invite only', 'enrollment closed': 'enrollment closed', 'time change': 'new time', waitlist: 'waiting list'
 };
 const PRINT_PHONE_WORDS = [[/\bHealth Zoom\b/g, 'Health Talk'], [/ w\/ /g, ' with '], [/\s*&\s*/g, ' & ']];
 
@@ -1592,7 +1748,7 @@ function printPhoneTitle_(item) {
 function printPhoneRow_(item) {
   const S = PRINT_PHONE_SLIDES;
   const lines = printWrap_(printPhoneTitle_(item), S.size, S.titleW);
-  const how = item.red ? '' : item.hybrid ? 'In person + Zoom' : item.zoom ? 'On Zoom' : '';
+  const how = item.red ? '' : printLabel_(item.hybrid ? 'In person + Zoom' : item.zoom ? 'On Zoom' : '');
   // Single calendar mode: the other site's programs say where they are.
   const tag = item.at && !item.red ? `At ${item.at}${how ? `, ${how.charAt(0).toLowerCase()}${how.slice(1)}` : ''}` : how;
   const time = item.allDay ? 'All day' : printItemTime_(item).replace('–', ' – ') +
@@ -1685,8 +1841,8 @@ function printPhoneFrame_(site, title1, title2, page, total) {
     // Max, Dec 15: the site name moves down here, larger, as the slide's sign-off.
     `<rect x="0" y="1172" width="${S.W}" height="178" fill="${S.teal}"/>`,
     head(1230, `NEW HORIZONS · ${PRINT_SITE_INFO[site].upper}`, S.head.site, C.band, 0.06, 980),
-    printText_(540, 1280, `Full calendar: ${PRINT_WEBSITE.replace(/^www\./, '')}`, { size: 30, anchor: 'middle', fill: '#ffffff' }),
-    printText_(540, 1318, `Questions? Call ${PRINT_PHONE}`, { size: 30, anchor: 'middle', fill: '#ffffff' }),
+    printText_(540, 1280, printLabel_(`Full calendar: ${PRINT_WEBSITE.replace(/^www\./, '')}`), { size: 30, anchor: 'middle', fill: '#ffffff' }),
+    printText_(540, 1318, printLabel_(`Questions? Call ${PRINT_PHONE}`), { size: 30, anchor: 'middle', fill: '#ffffff' }),
     printText_(1040, 1335, `${page} of ${total}`, { size: 22, anchor: 'end', fill: '#cfe3dc' })
   ].join('');
 }
@@ -1828,7 +1984,7 @@ function printPhoneCoverBody_(plan, first, last, site) {
     }
     yy += 14;
   });
-  out.push(printText_(S.left, tipY, 'Swipe to see each day.', { size: 34, fill: S.teal }));
+  out.push(printText_(S.left, tipY, printLabel_('Swipe to see each day.'), { size: 34, fill: S.teal }));
   return out.join('');
 }
 
@@ -1876,6 +2032,22 @@ function printFlyerWeeks_(todayKey) {
  * Returns { files: [{ name, content, kind }], manifest }.
  */
 function printBuildScheduleFiles_(events, todayKey, settingsIn) {
+  // The wording sheet's rows (settings.wording) hold for this build only.
+  const before = PRINT_WORDING;
+  PRINT_WORDING = (settingsIn || {}).wording && settingsIn.wording.length ? printCompileWording_(settingsIn.wording) : null;
+  try {
+    return printBuildScheduleFilesNow_(events, todayKey, settingsIn);
+  } finally {
+    PRINT_WORDING = before;
+  }
+}
+
+/** Where the design being drawn is, for Label rows narrowed by site or date. */
+function printWordingAt_(site, from, to) {
+  if (PRINT_WORDING) PRINT_WORDING.at = { site, from, to };
+}
+
+function printBuildScheduleFilesNow_(events, todayKey, settingsIn) {
   const settings = Object.assign({}, PRINT_SCHEDULES_DEFAULTS, settingsIn || {});
   const t = printParseDay_(todayKey);
   const months = [[t.y, t.m], t.m === 12 ? [t.y + 1, 1] : [t.y, t.m + 1]];
@@ -1927,6 +2099,7 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
       entry.sites[site] = {};
       ['full', 'compact'].forEach(layout => {
         const name = `monthly-${PRINT_SITE_INFO[site].slug}-${monthKey}${layout === 'compact' ? '-compact' : ''}.svg`;
+        printWordingAt_(site, printDayKey_(y, m, 1), printDayKey_(y, m, printDaysInMonth_(y, m)));
         const built = printMonthlySvg_(plan, y, m, site, settings, layout);
         const overlayName = name.replace(/\.svg$/, '-overlay.svg');
         files.push({ name, content: built.svg, kind: 'monthly' });
@@ -1939,6 +2112,7 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
     // Phone slides, one set per week (Max, Dec 15), for this week and next.
     weeks.forEach(monday => {
       const entry = weekEntry(monday);
+      printWordingAt_(site, monday, printAddDays_(monday, 6));
       const phone = printPhoneWeekSlides_(phonePlan, monday, site);
       entry.sites[site] = Object.assign(entry.sites[site] || {}, {
         phone: phone.slides.map((svg, i) => {
@@ -1979,6 +2153,7 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
     weeks.forEach(monday => {
       const entry = weekEntry(monday);
       const base = `weekly-${PRINT_SITE_INFO[site].slug}-${monday}`;
+      printWordingAt_(site, monday, printAddDays_(monday, 6));
       const built = printWeeklySvg_(plan, monday, site, settings);
       files.push({ name: `${base}.svg`, content: built.svg, kind: 'weekly' });
       files.push({ name: `${base}-letter.svg`, content: built.letter, kind: 'weekly' });
@@ -2038,6 +2213,9 @@ function printBuildScheduleFiles_(events, todayKey, settingsIn) {
   files.push({ name: PRINT_TEXT_PAGE, content: printScheduleTextHtml_(textParts, single), kind: 'page' });
   manifest.text = PRINT_TEXT_PAGE;
 
+  // Wording sheet rows that changed nothing (a typo, or a program that isn't on
+  // these weeks), so they show in the gallery's notes.
+  printWordingChecks_().forEach(c => once(manifest.checks, Object.assign({ site: '' }, c)));
   files.push({ name: 'print.json', content: JSON.stringify(manifest, null, 1), kind: 'manifest' });
   files.push({ name: 'index.html', content: printGalleryHtml_(manifest), kind: 'page' });
   return { files, manifest };
@@ -2318,7 +2496,10 @@ ${sections.join('\n')}
     if (m.builtAt) built.textContent = 'Updated ' + new Date(m.builtAt).toLocaleString() + '.';
     var items = [];
     function add(list, text) { (list || []).forEach(function (x) { items.push(text(x)); }); }
-    add(m.checks, function (x) { return x.day + ' ' + x.site + ': check the title "' + x.title + '"'; });
+    add(m.checks, function (x) {
+      if (/^Wording sheet/.test(x.title)) return x.title + ' (' + x.why + ')';
+      return x.day + ' ' + x.site + ': check the title "' + x.title + '"';
+    });
     add(m.held, function (x) { return x.day + ' ' + x.site + ': not printed, marked tentative: "' + x.title + '"'; });
     add(m.dropped, function (x) { return x.day + ' ' + x.site + ': on a closed day, not printed: "' + x.title + '"'; });
     add(m.tight, function (x) { return x.day + ' ' + x.site + ' (' + x.layout + '): ' + x.why; });
@@ -2401,7 +2582,7 @@ function buildPrintScheduleFilesForPublish_(options) {
     const from = printAddDays_(printDayKey_(t.y, t.m, 1), -7);
     const to = printDayKey_(t.m >= 11 ? t.y + 1 : t.y, ((t.m + 1) % 12) + 1, 8);
     const events = printReadCalendarEvents_(from, to);
-    const built = printBuildScheduleFiles_(events, today, settings);
+    const built = printBuildScheduleFiles_(events, today, Object.assign({}, settings, { wording: readPrintWording_() }));
     props.setProperty(PRINT_SCHEDULES_BUILT_PROP_KEY, String(Date.now()));
     return built.files.map(file => ({
       name: `${PRINT_SCHEDULES_FOLDER}/${file.name}`,
@@ -2533,6 +2714,64 @@ function toggleSingleCalendarMode() {
     const result = publishPublicPagesToGitHub_(buildScheduleSnapshot_(), { printForce: true });
     ui.alert(title, result && result.ok ? 'Published.' : 'Not published yet. Use Rebuild Printed Schedules Now to try again.', ui.ButtonSet.OK);
   }
+}
+
+const PRINT_WORDING_SHEET = 'Printed Schedule Wording';
+const PRINT_WORDING_HEADERS = ['Type', 'Find', 'Show instead', 'Site', 'Date', 'Notes'];
+
+/** The wording sheet's rows, or [] when there is no sheet. Never throws. */
+function readPrintWording_() {
+  try {
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PRINT_WORDING_SHEET);
+    if (!sheet || sheet.getLastRow() < 2) return [];
+    const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 5).getValues();
+    return values.map((v, i) => ({
+      row: i + 2, type: v[0], find: v[1], show: v[2], site: v[3],
+      date: v[4] instanceof Date ? Utilities.formatDate(v[4], TIMEZONE, 'yyyy-MM-dd') : v[4]
+    })).filter(r => String(r.type || '').trim());
+  } catch (e) {
+    console.warn('Printed schedule wording not read: ' + (e && e.message));
+    return [];
+  }
+}
+
+/**
+ * Admin ▸ Sign-In & Door ▸ Printed Schedule Wording… (Max, Dec 16): opens the
+ * sheet where a row changes what the printed schedules say, making it the first
+ * time with its headings and a few example rows switched off (Type blank).
+ */
+function setUpPrintWordingSheet() {
+  if (!requireAuthorizedAdmin('Printed Schedule Wording')) return;
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ui = SpreadsheetApp.getUi();
+  let sheet = ss.getSheetByName(PRINT_WORDING_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(PRINT_WORDING_SHEET);
+    sheet.getRange(1, 1, 1, PRINT_WORDING_HEADERS.length).setValues([PRINT_WORDING_HEADERS]).setFontWeight('bold');
+    sheet.getRange(2, 1, 5, 6).setValues([
+      ['', 'Bingocise', 'Bingocize', '', '', 'Examples: type Title, Tag, Label or Hide in column A to use a row.'],
+      ['', '[Invite Only]', '[Enrollment Closed]', '', '', 'Tag: renames a tag everywhere. Blank Show instead removes it.'],
+      ['', 'A daytime community center', 'A community center for all', '', '', 'Label: one whole line of the design\'s own words.'],
+      ['', 'Knitting', '', 'Ashbridge', '2026-12-24', 'Hide: leaves a program off. Site and Date narrow any row.'],
+      ['', 'Glee Club', 'Glee Club [Concert Week]', '', '2026-12-14 to 2026-12-18', 'Title: changes words in a program name; [brackets] add a tag.']
+    ]);
+    sheet.getRange(2, 1, 200, 1).setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList(['Title', 'Tag', 'Label', 'Hide'], true).setAllowInvalid(true).build());
+    sheet.getRange(2, 4, 200, 1).setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList(['Ashbridge', 'Narberth'], true).setAllowInvalid(true).build());
+    sheet.getRange(2, 5, 200, 1).setNumberFormat('@');
+    sheet.setFrozenRows(1);
+    sheet.setColumnWidths(1, 1, 80);
+    sheet.setColumnWidths(2, 4, 220);
+    sheet.setColumnWidth(6, 420);
+  }
+  ss.setActiveSheet(sheet);
+  ui.alert('Printed schedule wording',
+    'Each row changes what the weekly flyer, monthly calendar, phone slides and text version say.\n\n' +
+    'Title: change words in a program name. Tag: rename or remove a tag. Label: replace a line of the design\'s own words. ' +
+    'Hide: leave a program off.\n\nSite and Date are optional. Changes show at the next build; use Rebuild Printed ' +
+    'Schedules Now to see them sooner. A row that changes nothing is listed in the notes on the schedules page.',
+    ui.ButtonSet.OK);
 }
 
 /**

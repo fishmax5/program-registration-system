@@ -123,7 +123,7 @@ and `fonts/Lato-Black.ttf` (OFL) installed where the PNGs are drawn.
 - Every tag goes at the end of the title in square brackets, sign-up status first:
   `Intro to T'ai Chi [Waitlisting] [Week 14 of 15]`, `Chair Yoga w/ Roe [Offsite @ PALM]`.
   Tags are drawn in Lato Regular (gray on the weekly flyer) so the program name stands out.
-- `[No Registration]` prints as `[Invite Only]` (Friday T'ai Chi).
+- `[No Registration]` prints as `[Invite Only]`; `[Enrollment Closed]` prints as is (Friday T'ai Chi's calendar titles since Dec 16).
 - The weekly flyer says Zoom in words (`[Zoom]`, `[Also on Zoom]`) instead of hollow and
   filled dots. The monthly keeps Max's `(Z)` / `(H)`, which its footer explains.
 - A cancelled program ("No Glee Club") sits at its own time, not at the end of the day.
@@ -132,6 +132,24 @@ and `fonts/Lato-Black.ttf` (OFL) installed where the PNGs are drawn.
 - Each QR code on the weekly flyer has a caption ("Annual Appeal", "All Our Links").
 - `schedule-text.html` is a text version of every schedule (ids like `ashbridge-this-week`),
   linked from the gallery and from the website code; gallery pictures have alt text that says what they are.
+
+## Changing the printed wording (Max, Dec 16)
+
+**Admin ▸ Sign-In & Door ▸ Printed Schedule Wording…** opens the sheet *Printed Schedule Wording*
+(made the first time, with example rows that stay off until column A has a Type). Each row
+changes what every design says (weekly flyer, monthly calendar, phone slides, text version):
+
+| Type | Find | Show instead | What it does |
+|------|------|--------------|--------------|
+| Title | words in a program's name | the new words | Changes just those words. `[Brackets]` in Show instead add a tag. Blank deletes the words. |
+| Tag | `[Invite Only]`, `Zoom`, `(Z)` | `[Enrollment Closed]` | Renames the tag everywhere it prints. Blank removes it. |
+| Label | a whole line of the design's own words | the new line | Tagline, key line, QR captions, footer lines, "No programs scheduled". Blank hides the line. |
+| Hide | words in a program's name | | Leaves the program off the printed schedules. |
+
+**Site** (Ashbridge, Narberth or blank for both) and **Date** (`2026-12-18`, or `2026-12-14 to 2026-12-31`)
+narrow any row. The first matching row of each type wins. Changes show at the next build, or
+straight away with **Rebuild Printed Schedules Now**. A row that changed nothing, or can't be read,
+is listed in the notes on the schedules page. The calendar itself is never changed.
 
 ## For the website: links that never change
 

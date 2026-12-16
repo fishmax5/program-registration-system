@@ -243,6 +243,7 @@ function menu_setUpPublicPagesPublishing() { recordMenuUsage_('setUpPublicPagesP
 function menu_setUpPrintSchedules() { recordMenuUsage_('setUpPrintSchedules'); return setUpPrintSchedules(); }
 function menu_toggleSingleCalendarMode() { recordMenuUsage_('toggleSingleCalendarMode'); return toggleSingleCalendarMode(); }
 function menu_rebuildPrintSchedulesNow() { recordMenuUsage_('rebuildPrintSchedulesNow'); return rebuildPrintSchedulesNow(); }
+function menu_setUpPrintWordingSheet() { recordMenuUsage_('setUpPrintWordingSheet'); return setUpPrintWordingSheet(); }
 function menu_showColumnWidthDialog() { recordMenuUsage_('showColumnWidthDialog'); return showColumnWidthDialog(); }
 function menu_showDeleteRegistrationsDialog() { recordMenuUsage_('showDeleteRegistrationsDialog'); return showDeleteRegistrationsDialog(); }
 function menu_showDuplicateRegistrationsDialog() { recordMenuUsage_('showDuplicateRegistrationsDialog'); return showDuplicateRegistrationsDialog(); }

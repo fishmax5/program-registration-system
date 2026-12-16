@@ -548,4 +548,64 @@ check('legibility review: tags, Zoom in words, time order, contrast, QR labels, 
   assert.ok(page.includes('data-text="schedule-text.html#ashbridge-this-month"'));
 });
 
+check('wording sheet: titles, tags, labels and hides change every design the same way (Max, Dec 16)', () => {
+  // The calendars now say [Enrollment Closed] for Friday T'ai Chi; print that.
+  assert.strictEqual(P.printStandardTitle_("Friday T'ai Chi [Enrollment Closed]", '', 'weekly'), 'T’ai Chi 2 [Enrollment Closed]');
+  const ev = [
+    at('Ashbridge', '2026-12-15', '13:00', '14:00', 'Bingocise (Week 3/10)'),
+    at('Ashbridge', '2026-12-18', '10:30', '11:30', "Friday T'ai Chi [No Registration]"),
+    at('Ashbridge', '2026-12-16', '11:00', '12:00', 'Knit & Chat'),
+    at('Ashbridge', '2026-12-23', '11:00', '12:00', 'Knit & Chat'),
+    at('Zoom', '2026-12-17', '10:30', '11:30', 'Creative Writing'),
+    at('Narberth', '2026-12-17', '13:00', '14:00', 'Bingocise')
+  ];
+  const wording = [
+    { type: 'Title', find: 'Bingocize', show: 'Bingocize Fitness', site: 'Ashbridge' },
+    { type: 'Title', find: 'Creative Writing', show: 'Creative Writing [Bring a Pen]', date: '2026-12-17' },
+    { type: 'tag', find: '[Invite Only]', show: 'Enrollment Closed' },
+    { type: 'Tag', find: 'Zoom', show: '[Online]' },
+    { type: 'Tag', find: '(Z)', show: 'Online' },
+    { type: 'Label', find: 'A daytime community center', show: 'A community center' },
+    { type: 'Label', find: 'phone camera', show: '' },
+    { type: 'Hide', find: 'knit', date: '2026-12-14 to 2026-12-18' },
+    { type: 'Title', find: 'Line Dancing', show: 'x' },
+    { type: 'Tilte', find: 'oops' },
+    { type: '', find: 'An example row, switched off' }
+  ];
+  const settings = { sites: ['Ashbridge', 'Narberth'], weeklySites: ['Ashbridge'], allLinksUrl: 'https://example.org/links', wording };
+  const built = P.printBuildScheduleFiles_(ev, '2026-12-13', settings);
+  const file = n => built.files.find(f => f.name === n).content;
+  const words = n => file(n).replace(/<\/text>/g, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&');
+  const flyer = words('weekly-ashbridge-2026-12-14.svg');
+  assert.ok(flyer.includes('Bingocize Fitness [Week 3 of 10]'), 'a Title row changes just the words');
+  assert.ok(flyer.includes('T’ai Chi 2 [Enrollment Closed]') && !flyer.includes('Invite Only'), 'a Tag row renames the tag');
+  const flat = flyer.replace(/\n/g, ' ');
+  assert.ok(flat.includes('Creative Writing w/ Kath Hubbard [Online] [Bring a Pen]'), 'Zoom tag renamed, and brackets in Show instead add a tag');
+  assert.ok(flyer.includes('A community center') && !flyer.includes('A daytime'), 'a Label row replaces a line');
+  assert.ok(!flyer.includes('phone camera'), 'a blank Label hides the line');
+  assert.ok(!flyer.includes('Knit'), 'a Hide row leaves the program off that week');
+  assert.ok(words('weekly-ashbridge-2026-12-21.svg').includes('Knit & Chat'), 'but only on its dates');
+  // The same change on the monthly, the phone slides and the text version.
+  const month = words('monthly-ashbridge-2026-12.svg').replace(/\n/g, ' ');
+  assert.ok(month.includes('Bingocize Fitness') && month.includes('Writing (Online)') && !month.includes('Writing (Z)'), 'monthly agrees');
+  const phones = built.files.filter(f => /^phone-ashbridge-2026-12-14-/.test(f.name)).map(f => f.content).join('');
+  assert.ok(phones.includes('Bingocize Fitness') && phones.includes('enrollment closed'), 'phone slides agree');
+  const text = file('schedule-text.html');
+  assert.ok(text.includes('Bingocize Fitness (Week 3 of 10)') && text.includes('(Enrollment Closed)'), 'text version agrees');
+  // The site column: Narberth keeps the calendar's name.
+  const narb = words('monthly-narberth-2026-12.svg');
+  assert.ok(narb.includes('Bingocize') && !narb.includes('Fitness'));
+  // Rows that change nothing, or can't be read, are listed; switched-off rows are not.
+  const notes = built.manifest.checks.filter(c => /^Wording sheet/.test(c.title));
+  assert.deepStrictEqual(Array.from(notes, c => c.why).sort(), ['Type should be Title, Tag, Label or Hide', 'wording row matched nothing']);
+  assert.ok(!notes.some(c => /example/.test(c.title)));
+  // No sheet, no change; the rows hold for one build only.
+  const plain = P.printBuildScheduleFiles_(ev, '2026-12-13', { sites: ['Ashbridge'], weeklySites: ['Ashbridge'] });
+  assert.ok(plain.files.find(f => f.name === 'weekly-ashbridge-2026-12-14.svg').content.includes('A daytime community center'));
+  // The menu item and its usage wrapper; the publish build reads the sheet.
+  assert.ok(/menuFn_\('setUpPrintWordingSheet'\)/.test(src));
+  assert.strictEqual(typeof P.menu_setUpPrintWordingSheet, 'function');
+  assert.ok(/wording: readPrintWording_\(\)/.test(src));
+});
+
 if (failures) { console.log(`${failures} failing`); process.exit(1); }
