@@ -45,15 +45,41 @@ jobs:
           git config user.name "print-schedules-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # Only pictures, PDFs, zips and the render stamps in a print/ folder (none yet is fine).
-          git ls-files -mo --exclude-standard | grep -E '(^|/)print/([^/]+\.(png|pdf|zip)|render-stamps\.json)$' | xargs -r git add --
-          if git diff --cached --quiet; then echo "changed=no" >> "$GITHUB_OUTPUT"; exit 0; fi
-          git commit -q -m "Render printed schedules"
-          # The publisher may commit SVGs at the same moment; replay on top.
+          stage_and_commit() {
+            git ls-files -mo --exclude-standard | grep -E '(^|/)print/([^/]+\.(png|pdf|zip)|render-stamps\.json)$' | xargs -r git add --
+            if git diff --cached --quiet; then return 1; fi
+            git commit -q -m "Render printed schedules"
+          }
+          if ! stage_and_commit; then echo "changed=no" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # The publisher may commit SVGs at the same moment, and an earlier run
+          # of this workflow may have saved its own pictures since this one
+          # started. Pictures cannot be merged, so on a clash this run drops its
+          # own, starts again from what is on the branch now and draws again.
+          # (Dec 16 2026: the old loop gave up on a clash and reported success,
+          # so the newer pictures were never saved.)
           for i in 1 2 3 4 5; do
-            git pull -q --rebase origin "${GITHUB_REF_NAME}" && git push -q origin "HEAD:${GITHUB_REF_NAME}" && break
+            if git pull -q --rebase origin "${GITHUB_REF_NAME}"; then
+              if git push -q origin "HEAD:${GITHUB_REF_NAME}"; then
+                echo "changed=yes" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            else
+              echo "Another run saved pictures first; drawing again from the latest files."
+              git rebase --abort || true
+              git fetch -q origin "${GITHUB_REF_NAME}"
+              git reset -q --hard "origin/${GITHUB_REF_NAME}"
+              dirs=$(git ls-files '*print/*.svg' | xargs -r -n1 dirname | sort -u)
+              [ -z "$dirs" ] || python3 .github/render_print.py $dirs
+              if ! stage_and_commit; then
+                echo "The pictures on the branch are already up to date."
+                echo "changed=no" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
             sleep $((i * 5))
           done
-          echo "changed=yes" >> "$GITHUB_OUTPUT"
+          echo "::error::Could not save the pictures after 5 tries. Run this workflow again."
+          exit 1
 
       # Commits made with this workflow's token don't start a Pages build by
       # themselves, so ask for one.
