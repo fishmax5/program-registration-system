@@ -14,8 +14,10 @@ or PDFs, so a GitHub Action in that repository does it.
 2. Copy `render-print.yml` to `.github/workflows/render-print.yml`.
 3. Copy the two files in `backgrounds/` to `print/backgrounds/` (the default
    monthly backgrounds; see below).
-4. Commit. It runs whenever a `print/*.svg` file changes, and can be run by
-   hand from the Actions tab.
+4. Commit. It runs whenever a `print/*.svg` file or `print/print.json`
+   changes, and can be run by hand from the Actions tab. **Rebuild Printed
+   Schedules Now** puts a new `renderAll` token in `print.json`, which redraws
+   every picture and PDF even when no SVG changed.
 
 It needs no secrets: it uses the workflow's own token to commit the PNG and
 PDF files next to the SVGs and to ask GitHub Pages to rebuild. Until it has

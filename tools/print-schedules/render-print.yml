@@ -9,6 +9,8 @@ on:
   push:
     paths:
       - '**/print/*.svg'
+      # A new redraw token (Rebuild Printed Schedules Now) redraws everything.
+      - '**/print/print.json'
   workflow_dispatch:
 
 permissions:

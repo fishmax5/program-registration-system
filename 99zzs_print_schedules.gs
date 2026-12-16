@@ -64,6 +64,10 @@
 
 const PRINT_SCHEDULES_SETTINGS_PROP_KEY = 'PRINT_SCHEDULES_SETTINGS_V1';
 const PRINT_SCHEDULES_BUILT_PROP_KEY = 'PRINT_SCHEDULES_BUILT_V1';
+// The token of the last "redraw everything" (Rebuild Printed Schedules Now). It
+// rides in print.json as renderAll; render_print.py redraws every picture when
+// it changes, and an ordinary build keeps it, so nothing is redrawn twice.
+const PRINT_SCHEDULES_RENDER_TOKEN_PROP_KEY = 'PRINT_SCHEDULES_RENDER_TOKEN_V1';
 // The morning build: the first public pages run at or after this local hour
 // builds, unless something already built that day.
 const PRINT_SCHEDULES_MORNING_HOUR = 6;
@@ -113,7 +117,8 @@ const PRINT_OVERLAY_DEFAULTS = {
     everyWeek: '#f2c94c 0.32',    // the compact layout's every-week row
     alsoThisMonth: '#f2c94c 0.4', // the weekend strip
     dayBand: '#f1e6dc',           // every other day on the weekly flyer, the Canva template's beige (Max, Dec 15)
-    offMonth: 'none'              // squares before the 1st and after the last day
+    offMonth: 'none',             // squares before the 1st and after the last day
+    note: '#f2c94c 0.25'          // a Calendar Notes box across empty squares
   }
 };
 // Background files, looked up next to the pages (print/backgrounds/) unless a
@@ -630,12 +635,17 @@ function printClosureText_(raw) {
 //   Label  Replace a whole line of the design's own words (the tagline, the
 //          key, a QR caption, a footer line); blank hides the line.
 //   Hide   Leave any program whose name has Find off the printed schedules.
+//   Short  Words to shorten (or an acronym to use) only in a crowded day box
+//          on the monthly calendar ("Computer Tech Support" -> "Tech Help").
+//   Fit    How a crowded day box makes room: Find "order" with the steps in
+//          Show instead ("cancellations, last names, more"), or "normal size"
+//          / "smallest size" with a number. See printFitDayItems_.
 // Site (blank = both) and Date (blank = always; one day, or "from to") narrow a row.
 // The first matching row of each type wins. Rows that change nothing are listed
 // in the gallery's notes so a typo doesn't go unnoticed.
 // ----------------------------------------------------------------------------
 let PRINT_WORDING = null;
-const PRINT_WORDING_TYPES = ['title', 'tag', 'label', 'hide'];
+const PRINT_WORDING_TYPES = ['title', 'tag', 'label', 'hide', 'short', 'fit'];
 
 /** A day key from a sheet value: Date, "2026-12-18" or "12/18/2026". */
 function printWordingDay_(v) {
@@ -652,14 +662,14 @@ function printWordingDay_(v) {
 
 /** Rows ({type, find, show, site, date, row}) into rules, and rows it couldn't read. */
 function printCompileWording_(rows) {
-  const W = { title: [], tag: [], label: [], hide: [], bad: [], at: null };
+  const W = { title: [], tag: [], label: [], hide: [], short: [], fit: [], bad: [], at: null };
   (rows || []).forEach((r, i) => {
     const type = String(r.type || '').trim().toLowerCase();
     const find = String(r.find == null ? '' : r.find).trim();
     if (!type) return; // a row with no Type is switched off (the example rows)
     const row = r.row || i + 2;
     const where = `row ${row}`;
-    if (PRINT_WORDING_TYPES.indexOf(type) < 0) { W.bad.push({ where, find, why: 'Type should be Title, Tag, Label or Hide' }); return; }
+    if (PRINT_WORDING_TYPES.indexOf(type) < 0) { W.bad.push({ where, find, why: 'Type should be Title, Tag, Label, Hide, Short or Fit' }); return; }
     if (!find) { W.bad.push({ where, find: r.show || '', why: 'Find is empty' }); return; }
     const siteText = String(r.site || '').trim();
     const site = !siteText || /^(all|both)$/i.test(siteText) ? ''
@@ -674,6 +684,31 @@ function printCompileWording_(rows) {
       if (!from || !to) { W.bad.push({ where, find, why: 'Date should look like 2026-12-18, or 2026-12-14 to 2026-12-31' }); return; }
     }
     const tagKey = s => String(s).trim().replace(/^[[(]\s*|\s*[\])]$/g, '').toLowerCase();
+    const show = String(r.show == null ? '' : r.show).trim();
+    if (type === 'short' && !show) { W.bad.push({ where, find, why: 'Show instead is empty (a Short row needs the shorter words)' }); return; }
+    if (type === 'fit') {
+      const key = find.toLowerCase().replace(/\s+/g, ' ');
+      const rule = { type, row, find, key, site, from, to, used: false };
+      if (key === 'order' || key === 'steps') {
+        rule.key = 'order';
+        rule.steps = /^(off|none)$/i.test(show) ? [] : printFitStepList_(show);
+        if (!rule.steps) {
+          W.bad.push({ where, find, why: `Show instead should list steps from: ${PRINT_FIT_ALL_STEPS.join(', ')}` });
+          return;
+        }
+      } else if (key === 'normal size' || key === 'smallest size') {
+        rule.size = Number(show);
+        if (!(rule.size >= 6 && rule.size <= PRINT_MONTHLY.maxSize)) {
+          W.bad.push({ where, find, why: `Show instead should be a size from 6 to ${PRINT_MONTHLY.maxSize}` });
+          return;
+        }
+      } else {
+        W.bad.push({ where, find, why: 'Find should be order, normal size or smallest size' });
+        return;
+      }
+      W.fit.push(rule);
+      return;
+    }
     W[type].push({
       type, row, find, low: type === 'tag' ? tagKey(find) : find.toLowerCase().replace(/\s+/g, ' '),
       show: String(r.show == null ? '' : r.show).trim(), site, from, to, used: false
@@ -1262,14 +1297,7 @@ function printFitCell_(labels, width, height, opts) {
   const max = o.maxSize || PRINT_MONTHLY.maxSize;
   const min = o.minSize || PRINT_MONTHLY.minSize;
   const lineH = o.lineH || PRINT_MONTHLY.lineH;
-  const firstW = width - (o.reserveFirst || 0);
-  const wrapAll = size => {
-    const lines = [];
-    labels.forEach(label => {
-      printWrap_(label.text, size, [lines.length ? width : firstW, width]).forEach(text => lines.push({ text, red: label.red }));
-    });
-    return lines;
-  };
+  const wrapAll = size => printCellLines_(labels, width, size, o.reserveFirst);
   // Past the usual floor, a crowded day may shrink to `floor` (flagged in the
   // manifest) so nothing spills into the next week's row.
   const floor = Math.min(min, o.floor || min);
@@ -1290,8 +1318,234 @@ function printDrawLines_(lines, size, x, top, height, opts) {
   return lines.map((line, i) => {
     const yy = start + size * 0.95 + i * size * lineH + (lineH - 1) * size / 2;
     const style = { size, fill: line.red ? (o.red || PRINT_COLORS.red) : (o.ink || PRINT_COLORS.ink), anchor: o.anchor };
+    // A Calendar Notes line: the label color, in italics.
+    if (line.note) return printText_(x, yy, line.text, Object.assign(style, { fill: o.noteInk || style.fill, italic: true }));
     return runs ? printRunsText_(x, yy, runs[i], style, { weight: 'normal' }) : printText_(x, yy, line.text, style);
   }).join('');
+}
+
+// ----------------------------------------------------------------------------
+// A crowded day box (Max, Dec 16: "cancelation messages should drop first.
+// also we should be willing to drop last names, switch to acronyms, etc to save
+// space in the box in question. the user should be able to manipulate this").
+// The text first shrinks to the normal size, as before. If the box is still too
+// full, the steps below run in order, each only as far as the box needs, and
+// each change only where it saves a line. Staff change the order (or leave a
+// step out) with a Fit row on the wording sheet, and add their own short names
+// and acronyms with Short rows; Site and Date narrow either to one box.
+//   cancellations  leave "No X" lines off, the latest first (closures stay)
+//   short names    the sheet's Short rows, then a few common words (Instr., Beg.)
+//   last names     "w/ Kathy Williams" -> "w/ Kathy"; "w/ Prof. Alyssa Stark" -> "w/ Prof. Stark"
+//   subtitles      drop a " – “The New World”" ending
+//   smaller text   go below the normal size, down to the smallest size
+//   end times      "10:30–12:00" -> "10:30"
+//   more           leave the last programs off and end with "+2 more"
+//   presenters     (not in the usual order) drop "w/ …" altogether
+// Every change is listed in the gallery's notes, with the day.
+// ----------------------------------------------------------------------------
+const PRINT_FIT_STEPS = ['cancellations', 'short names', 'last names', 'subtitles', 'smaller text', 'end times', 'more'];
+const PRINT_FIT_ALL_STEPS = PRINT_FIT_STEPS.concat(['presenters']);
+// Other words staff may type for a step.
+const PRINT_FIT_SAY = {
+  cancellation: 'cancellations', cancelled: 'cancellations', cancellations: 'cancellations', 'no lines': 'cancellations',
+  short: 'short names', 'short names': 'short names', shorten: 'short names', acronyms: 'short names', abbreviations: 'short names',
+  'last name': 'last names', 'last names': 'last names', subtitle: 'subtitles', subtitles: 'subtitles',
+  smaller: 'smaller text', 'smaller text': 'smaller text', 'end time': 'end times', 'end times': 'end times',
+  more: 'more', '+ more': 'more', '+more': 'more', presenter: 'presenters', presenters: 'presenters'
+};
+// Common long words, shortened only in a crowded box.
+const PRINT_FIT_WORDS = [
+  [/\bInstruction\b/g, 'Instr.'], [/\bBeginners\b/g, 'Beg.'], [/\bBeginner\b/g, 'Beg.'],
+  [/\bIntermediate\b/g, 'Int.'], [/\bExperienced\b/g, 'Exp.'], [/\bInformation\b/g, 'Info'],
+  [/\bIntroduction\b/g, 'Intro'], [/\bProfessor\b/g, 'Prof.'], [/\bSenator\b/g, 'Sen.'],
+  [/\bRepresentative\b/g, 'Rep.'], [/\band\b/g, '&'], [/\bthrough\b/g, 'thru']
+];
+
+/** A Fit row's step list ("cancellations, last names, more") as step keys, or null if a word isn't a step. */
+function printFitStepList_(text) {
+  const words = String(text || '').split(/\s*[,;\n]\s*|\s+then\s+/i).map(w => w.trim().toLowerCase()).filter(Boolean);
+  if (!words.length) return null;
+  const steps = [];
+  for (const w of words) {
+    const step = PRINT_FIT_SAY[w];
+    if (!step) return null;
+    if (steps.indexOf(step) < 0) steps.push(step);
+  }
+  return steps;
+}
+
+/** The steps and sizes for one box: { order, normal, smallest }, after Fit rows. */
+function printFitPlan_(site, day) {
+  const plan = { order: PRINT_FIT_STEPS.slice(), normal: PRINT_MONTHLY.minSize, smallest: PRINT_MONTHLY.floorSize };
+  const W = PRINT_WORDING;
+  if (!W || !W.fit) return plan;
+  const rule = key => W.fit.filter(r => r.key === key && printWordingApplies_(r, site, day))[0];
+  const order = rule('order');
+  if (order) { order.used = true; plan.order = order.steps.slice(); }
+  const normal = rule('normal size');
+  if (normal) { normal.used = true; plan.normal = normal.size; }
+  const smallest = rule('smallest size');
+  if (smallest) { smallest.used = true; plan.smallest = smallest.size; }
+  plan.smallest = Math.min(plan.smallest, plan.normal);
+  return plan;
+}
+
+/** A program's name with the sheet's Short rows, then the common short words. */
+function printShortName_(name, site, day) {
+  let out = String(name);
+  ((PRINT_WORDING && PRINT_WORDING.short) || []).forEach(r => {
+    if (!printWordingApplies_(r, site, day)) return;
+    const esc = r.find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const re = new RegExp(`(^|[^A-Za-z0-9])${esc}(?=$|[^A-Za-z0-9])`, 'gi');
+    out = out.replace(re, (m, lead) => lead + r.show);
+  });
+  PRINT_FIT_WORDS.forEach(([re, short]) => { out = out.replace(re, short); });
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+/** "w/ Kathy Williams" -> "w/ Kathy"; with a title, the title and last name ("w/ Prof. Stark"). */
+function printFirstNamesOnly_(name) {
+  const word = "[A-Z][A-Za-z’'.-]*";
+  return String(name).replace(new RegExp(`\\bw\\/\\s+((?:Prof|Dr|Rev|Sen|Rep|Mr|Mrs|Ms)\\.?\\s+)?(${word})((?:\\s+${word}){1,2})(?=$|[\\s,–\\[(])`, 'g'),
+    (m, title, first, rest) => {
+      if (title) return `w/ ${title.trim()} ${rest.trim().split(/\s+/).pop()}`;
+      // Two first names joined ("w/ Kathy & Bob") stay as they are.
+      return `w/ ${first}`;
+    });
+}
+
+/** Drops a " – subtitle" ending, keeping tags. */
+function printNoSubtitle_(name) {
+  const words = printTitleWords_(name);
+  const tags = String(name).slice(words.length).trim();
+  const cut = words.replace(/\s+–\s+.*$/, '');
+  return cut === words ? String(name) : [cut, tags].filter(Boolean).join(' ');
+}
+
+/** Drops "w/ …" (the presenter), keeping tags. */
+function printNoPresenter_(name) {
+  const words = printTitleWords_(name);
+  const tags = String(name).slice(words.length).trim();
+  const cut = words.replace(/\s+w\/\s+[^–]*?(?=\s+–\s+|$)/, '');
+  return cut === words ? String(name) : [cut, tags].filter(Boolean).join(' ');
+}
+
+/** Every label's wrapped lines at `size`, the first line short of the day number. */
+function printCellLines_(labels, width, size, reserveFirst) {
+  const firstW = width - (reserveFirst || 0);
+  const lines = [];
+  labels.forEach(label => {
+    printWrap_(label.text, size, [lines.length ? width : firstW, width]).forEach(text => lines.push({ text, red: label.red, note: label.note }));
+  });
+  return lines;
+}
+
+/**
+ * Fits one day's programs in its box with the steps above.
+ * Returns { size, lines, fits, overflow, changes: [text for the notes] }.
+ */
+function printFitDayItems_(items, width, height, opts) {
+  const o = opts || {};
+  const L = PRINT_MONTHLY;
+  const plan = printFitPlan_(o.site, o.day);
+  const entries = items.map(it => ({
+    it, red: !!it.red, keep: !!it.closure || !it.red,
+    time: printItemTime_(it), start: it.allDay ? '' : printClock_(it.startMin),
+    name: printItemDisplay_(it, 'monthly')
+  }));
+  // A Short row counts as used wherever its words are printed, crowded or not,
+  // so the notes only list rows that match nothing (a typo).
+  ((PRINT_WORDING && PRINT_WORDING.short) || []).forEach(r => {
+    if (printWordingApplies_(r, o.site, o.day) && entries.some(e => e.name.toLowerCase().indexOf(r.low) >= 0)) r.used = true;
+  });
+  let more = 0;
+  const left = [];
+  const textOf = e => `${e.time ? e.time + ' ' : ''}${e.name}`;
+  // Calendar Notes for the day come last and are never shortened or left off.
+  const labels = () => entries.map(e => ({ text: textOf(e), red: e.red }))
+    .concat(more ? [{ text: `+${more} more`, red: false }] : [])
+    .concat((o.notes || []).map(text => ({ text, red: false, note: true })));
+  let min = plan.normal;
+  const lineCount = () => printCellLines_(labels(), width, min, o.reserveFirst).length;
+  const fitsAt = () => lineCount() * min * L.lineH <= height;
+  const result = changes => {
+    const fit = printFitCell_(labels(), width, height, { reserveFirst: o.reserveFirst, minSize: min, floor: min });
+    return { size: fit.size, lines: fit.lines, fits: !fit.overflow, overflow: fit.overflow, changes };
+  };
+  if (fitsAt()) return result([]);
+
+  const changes = [];
+  // One change at a time: the one that saves the most lines (the later program
+  // on a tie), until the box fits or no change saves a line.
+  const shorten = (change, say) => {
+    let n = 0;
+    while (!fitsAt()) {
+      const before = lineCount();
+      let best = null;
+      entries.forEach((e, i) => {
+        const next = change(e);
+        if (!next || (next.name === e.name && next.time === e.time)) return;
+        const keep = { name: e.name, time: e.time };
+        Object.assign(e, next);
+        const saved = before - lineCount();
+        Object.assign(e, keep);
+        if (saved > 0 && (!best || saved >= best.saved)) best = { e, next, saved };
+      });
+      if (!best) break;
+      Object.assign(best.e, best.next);
+      n++;
+    }
+    if (n) changes.push(say(n));
+  };
+  for (const step of plan.order) {
+    if (fitsAt()) break;
+    if (step === 'cancellations') {
+      const gone = [];
+      while (!fitsAt()) {
+        let i = entries.length - 1;
+        while (i >= 0 && entries[i].keep) i--;
+        if (i < 0) break;
+        gone.unshift(printTitleWords_(entries[i].name) || entries[i].name);
+        entries.splice(i, 1);
+      }
+      if (gone.length) changes.push(`left off ${gone.join(', ')}`);
+    } else if (step === 'short names') {
+      shorten(e => ({ name: printShortName_(e.name, o.site, o.day), time: e.time }),
+        n => `shortened ${n} name${n > 1 ? 's' : ''}`);
+    } else if (step === 'last names') {
+      shorten(e => ({ name: printFirstNamesOnly_(e.name), time: e.time }),
+        n => `left off ${n} last name${n > 1 ? 's' : ''}`);
+    } else if (step === 'subtitles') {
+      shorten(e => ({ name: printNoSubtitle_(e.name), time: e.time }),
+        n => `left off ${n} subtitle${n > 1 ? 's' : ''}`);
+    } else if (step === 'presenters') {
+      shorten(e => ({ name: printNoPresenter_(e.name), time: e.time }),
+        n => `left off ${n} presenter${n > 1 ? 's' : ''}`);
+    } else if (step === 'end times') {
+      shorten(e => ({ name: e.name, time: e.start }),
+        n => `left off ${n} end time${n > 1 ? 's' : ''}`);
+    } else if (step === 'smaller text') {
+      if (plan.smallest < min) {
+        min = plan.smallest;
+        const fit = printFitCell_(labels(), width, height, { reserveFirst: o.reserveFirst, minSize: plan.normal, floor: min });
+        if (!fit.overflow) { changes.push(`smaller text (${fit.size}px)`); break; }
+        changes.push(`smaller text (${min}px)`);
+      }
+    } else if (step === 'more') {
+      while (!fitsAt()) {
+        let i = entries.length - 1;
+        while (i >= 0 && entries[i].it.closure) i--;
+        if (i < 0 || entries.length < 2) break;
+        left.unshift(printTitleWords_(entries[i].name) || entries[i].name);
+        entries.splice(i, 1);
+        more++;
+      }
+      if (more) changes.push(`+${more} more (left off ${left.join(', ')})`);
+    }
+  }
+  const out = result(changes);
+  if (out.overflow) changes.push(`still too full at ${min}px; the last lines are cut off`);
+  return out;
 }
 
 // The header labels as Max's Canva calendar has them (Dec 13: "keep the
@@ -1369,7 +1623,7 @@ function printMonthlyFooter_(settings, look) {
 }
 
 /** One day cell. */
-function printMonthlyCell_(x, y, w, h, cell, items, closed, notes, emptyText, look) {
+function printMonthlyCell_(x, y, w, h, cell, items, closed, notes, emptyText, look, extra) {
   const L = PRINT_MONTHLY;
   const H = look.highlights;
   const out = [];
@@ -1385,13 +1639,19 @@ function printMonthlyCell_(x, y, w, h, cell, items, closed, notes, emptyText, lo
   out.push(outline);
   out.push(printText_(x + w - 5, y + 17, String(Number(cell.day.slice(8))), { size: 15.4, anchor: 'end', fill: look.ink }));
   const left = x + 5, width = w - 12, top = y + 4, height = h - 8;
+  const dayNotes = (extra && extra.notes) || [];
   if (closed) {
-    const lines = printWrap_(closed.text, 14, width - 10).map(text => ({ text, red: true }));
-    out.push(printDrawLines_(lines, 14, x + w / 2, y + 20, h - 26, { anchor: 'middle', red: look.red }));
+    let size = 14, lines;
+    for (;;) {
+      lines = printWrap_(closed.text, size, width - 10).map(text => ({ text, red: true }))
+        .concat(...dayNotes.map(n => printWrap_(n, size, width - 10).map(text => ({ text, red: false, note: true }))));
+      if (size <= 9 || lines.length * size * L.lineH <= h - 26) break;
+      size = Math.round((size - 0.5) * 10) / 10;
+    }
+    out.push(printDrawLines_(lines, size, x + w / 2, y + 20, h - 26, { anchor: 'middle', red: look.red, noteInk: look.labelInk }));
     return out.join('');
   }
-  const labels = items.map(it => ({ text: printMonthlyLabel_(it), red: it.red }));
-  if (!labels.length) {
+  if (!items.length) {
     if (emptyText) {
       const lines = printWrap_(emptyText, 11, width - 16);
       out.push(lines.map((text, i) => printText_(x + w / 2, y + h / 2 + (i - (lines.length - 1) / 2) * 14 + 4, text,
@@ -1399,17 +1659,192 @@ function printMonthlyCell_(x, y, w, h, cell, items, closed, notes, emptyText, lo
     }
     return out.join('');
   }
-  const fit = printFitCell_(labels, width, height, { reserveFirst: L.numberW, floor: L.floorSize });
-  if (!fit.fits && notes) {
-    notes.push({ day: cell.day, why: fit.overflow
-      ? `${items.length} programs do not fit even at ${L.floorSize}px; the last lines are cut off`
-      : `${items.length} programs only fit at ${fit.size}px, under the usual ${L.minSize}px` });
-  }
+  const fit = printFitDayItems_(items, width, height, { reserveFirst: L.numberW, site: (extra || {}).site, day: cell.day, notes: dayNotes });
+  if (fit.changes.length && notes) notes.push({ day: cell.day, why: `${items.length} programs: ${fit.changes.join('; ')}` });
   // A cell never draws past its own borders.
   const clip = `cell-${cell.day}-${Math.round(x)}`;
   out.push(`<clipPath id="${clip}"><rect x="${printNum_(x)}" y="${printNum_(y)}" width="${printNum_(w)}" height="${printNum_(h)}"/></clipPath>`);
-  out.push(`<g clip-path="url(#${clip})">${printDrawLines_(fit.lines, fit.size, left, top, height, { ink: look.ink, red: look.red, tags: true })}</g>`);
+  out.push(`<g clip-path="url(#${clip})">${printDrawLines_(fit.lines, fit.size, left, top, height, { ink: look.ink, red: look.red, tags: true, noteInk: look.labelInk })}</g>`);
   return out.join('');
+}
+
+// ----------------------------------------------------------------------------
+// Calendar Notes (Max, Dec 16: "I want a way to add text to the empty boxes,
+// or even across the empty boxes"). Rows on the sheet "Calendar Notes":
+//   Month  2027-01 (or January 2027)
+//   Site   Ashbridge, Narberth or blank for both
+//   Where  blank or "first empty boxes": the month's first run of empty boxes,
+//          joined into one box; "last empty boxes"; "biggest empty boxes";
+//          a date (Jan 6, 1/6, 2027-01-06) or two dates in one week
+//          ("Dec 28 to Dec 31"). An empty box gets the note large; a box with
+//          programs or a closure gets it as its own last line, which is never
+//          shortened or left off.
+//   Text   the words; a line break in the cell starts a new line
+// A row with no Text is off. Notes that can't be placed go to the notes list.
+// ----------------------------------------------------------------------------
+const PRINT_MONTH_NAMES_LOW = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
+  'september', 'october', 'november', 'december'];
+
+/** "2027-01" from 2027-01, 2027-01-15, January 2027, Jan 2027 or 1/2027; '' if not a month. */
+function printNoteMonth_(v) {
+  const s = String(v == null ? '' : v).trim().toLowerCase();
+  let m = /^(\d{4})-(\d{1,2})(?:-\d{1,2})?$/.exec(s);
+  if (m) return Number(m[2]) >= 1 && Number(m[2]) <= 12 ? `${m[1]}-${('0' + m[2]).slice(-2)}` : '';
+  m = /^([a-z]+)\.?,?\s+(\d{4})$/.exec(s);
+  if (m) {
+    const i = PRINT_MONTH_NAMES_LOW.findIndex(n => n.indexOf(m[1]) === 0 && m[1].length >= 3);
+    return i >= 0 ? `${m[2]}-${('0' + (i + 1)).slice(-2)}` : '';
+  }
+  m = /^(\d{1,2})\/(\d{4})$/.exec(s);
+  if (m) return Number(m[1]) >= 1 && Number(m[1]) <= 12 ? `${m[2]}-${('0' + m[1]).slice(-2)}` : '';
+  return '';
+}
+
+/** A day key from "Jan 6", "January 6", "1/6", "1/6/2027" or "2027-01-06", near `month` (2027-01). */
+function printNoteDay_(text, month) {
+  const s = String(text || '').trim().toLowerCase().replace(/,/g, '');
+  const y = Number(month.slice(0, 4)), mm = Number(month.slice(5, 7));
+  const near = (mo, d) => {
+    // The year that puts the day within a month or so of the note's month.
+    let best = '';
+    [y - 1, y, y + 1].forEach(yy => {
+      if (mo < 1 || mo > 12 || d < 1 || d > printDaysInMonth_(yy, mo)) return;
+      const gap = Math.abs((yy * 12 + mo) - (y * 12 + mm));
+      if (gap <= 1) best = printDayKey_(yy, mo, d);
+    });
+    return best;
+  };
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
+  if (m) return printDayKey_(Number(m[1]), Number(m[2]), Number(m[3]));
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
+  if (m) return printDayKey_(Number(m[3]), Number(m[1]), Number(m[2]));
+  m = /^(\d{1,2})\/(\d{1,2})$/.exec(s);
+  if (m) return near(Number(m[1]), Number(m[2]));
+  m = /^([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?$/.exec(s);
+  if (m) {
+    const i = PRINT_MONTH_NAMES_LOW.findIndex(n => n.indexOf(m[1]) === 0 && m[1].length >= 3);
+    return i >= 0 ? near(i + 1, Number(m[2])) : '';
+  }
+  m = /^(\d{1,2})$/.exec(s);
+  if (m) return near(mm, Number(m[1]));
+  return '';
+}
+
+/**
+ * Where this month's notes go, for one site and layout.
+ * isEmpty(cell) says whether a box has nothing in it.
+ * Returns { spans: [{ r, from, to, texts }], dayNotes: { day: [text] }, checks }.
+ */
+function printPlaceCalendarNotes_(rows, y, m, site, weeks, isEmpty) {
+  const month = printDayKey_(y, m, 1).slice(0, 7);
+  const out = { spans: [], dayNotes: {}, checks: [] };
+  const runs = [];
+  weeks.forEach((row, r) => {
+    let start = -1;
+    row.forEach((cell, i) => {
+      if (isEmpty(cell)) { if (start < 0) start = i; }
+      else if (start >= 0) { runs.push({ r, from: start, to: i - 1 }); start = -1; }
+    });
+    if (start >= 0) runs.push({ r, from: start, to: row.length - 1 });
+  });
+  const find = day => {
+    for (let r = 0; r < weeks.length; r++) {
+      const i = weeks[r].findIndex(c => c.day === day);
+      if (i >= 0) return { r, i };
+    }
+    return null;
+  };
+  const addSpan = (span, text) => {
+    const same = out.spans.filter(s => s.r === span.r && s.from === span.from && s.to === span.to)[0];
+    if (same) { same.texts.push(text); return true; }
+    if (out.spans.some(s => s.r === span.r && s.from <= span.to && span.from <= s.to)) return false;
+    out.spans.push({ r: span.r, from: span.from, to: span.to, texts: [text] });
+    return true;
+  };
+  (rows || []).forEach((row, k) => {
+    const text = String(row.text == null ? '' : row.text).replace(/\r/g, '').trim();
+    if (!text) return;
+    const rowMonth = printNoteMonth_(row.month);
+    const label = `Calendar Notes row ${row.row || k + 2}: ${text.split('\n')[0].slice(0, 40)}`;
+    if (!rowMonth) {
+      out.checks.push({ day: '', title: label, why: 'Month should look like 2027-01 or January 2027' });
+      return;
+    }
+    if (rowMonth !== month) return;
+    const siteText = String(row.site || '').trim().toLowerCase();
+    if (siteText && !/^(all|both)$/.test(siteText) && siteText !== site.toLowerCase()) return;
+    const where = String(row.where == null ? '' : row.where).trim().toLowerCase().replace(/\s+/g, ' ');
+    const fail = why => out.checks.push({ day: '', title: label, why });
+    if (!where || /^(first )?(empty|blank)( boxes?)?$/.test(where) || /^(last|biggest|largest) (empty|blank)( boxes?)?$/.test(where)) {
+      if (!runs.length) { fail('this month has no empty boxes'); return; }
+      let pick = runs[0];
+      if (/^last/.test(where)) pick = runs[runs.length - 1];
+      if (/^(biggest|largest)/.test(where)) pick = runs.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a));
+      if (!addSpan(pick, text)) fail('those boxes already have another note');
+      return;
+    }
+    const parts = where.split(/\s+(?:to|through|thru|-|–)\s+/);
+    const days = parts.map(p => printNoteDay_(p, month));
+    if (parts.length > 2 || days.some(d => !d)) { fail('Where should be blank, "last empty boxes", a date like Jan 6, or "Dec 28 to Dec 31"'); return; }
+    const a = find(days[0]), b = find(days[days.length - 1]);
+    if (!a || !b) { fail(`${parts.join(' to ')} is not a weekday on this calendar`); return; }
+    if (days.length === 1) {
+      const cell = weeks[a.r][a.i];
+      if (isEmpty(cell)) { if (!addSpan({ r: a.r, from: a.i, to: a.i }, text)) fail('that box already has another note'); }
+      else (out.dayNotes[cell.day] = out.dayNotes[cell.day] || []).push(text);
+      return;
+    }
+    if (a.r !== b.r || b.i < a.i) { fail('a range of boxes has to be in one week, first day first'); return; }
+    for (let i = a.i; i <= b.i; i++) {
+      if (!isEmpty(weeks[a.r][i])) { fail(`${weeks[a.r][i].day} is not empty; a note across boxes needs empty boxes`); return; }
+    }
+    if (!addSpan({ r: a.r, from: a.i, to: b.i }, text)) fail('those boxes already have another note');
+  });
+  return out;
+}
+
+/** A note across empty boxes: one box, the words centered and as large as fit. */
+function printMonthlyNoteBox_(x, y, w, h, cells, texts, look) {
+  const H = look.highlights;
+  const out = [];
+  out.push(printRect_(x, y, w, h, look.panel), printRect_(x, y, w, h, H.note), printRect_(x, y, w, h, 'none', printStroke_(look.grid, 1)));
+  const cellW = w / cells.length;
+  let top = y + 6;
+  cells.forEach((cell, i) => {
+    if (!cell.inMonth) return;
+    top = y + 22;
+    out.push(printText_(x + (i + 1) * cellW - 5, y + 17, String(Number(cell.day.slice(8))), { size: 15.4, anchor: 'end', fill: look.ink }));
+  });
+  const width = w - 20, height = y + h - 6 - top;
+  const paras = texts.join('\n\n').split('\n');
+  const wrapAt = size => {
+    const lines = [];
+    paras.forEach(p => { if (!p.trim()) lines.push(''); else printWrap_(p.trim(), size, width).forEach(t => lines.push(t)); });
+    return lines;
+  };
+  let size = 18, lines = wrapAt(size);
+  const tooBig = (s, ls) => ls.length * s * PRINT_MONTHLY.lineH > height || ls.some(l => printTextWidth_(l, s) > width + 0.5);
+  while (size > 9 && tooBig(size, lines)) { size = Math.round((size - 0.5) * 10) / 10; lines = wrapAt(size); }
+  const clip = `note-${cells[0].day}-${Math.round(x)}`;
+  out.push(`<clipPath id="${clip}"><rect x="${printNum_(x)}" y="${printNum_(y)}" width="${printNum_(w)}" height="${printNum_(h)}"/></clipPath>`);
+  out.push(`<g clip-path="url(#${clip})">${printDrawLines_(lines.map(text => ({ text, red: false })), size, x + w / 2, top, height,
+    { anchor: 'middle', ink: look.labelInk })}</g>`);
+  return out.join('');
+}
+
+/** The Calendar Notes sheet's rows, or [] when there is no sheet. Never throws. */
+function readPrintCalendarNotes_() {
+  try {
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PRINT_NOTES_SHEET);
+    if (!sheet || sheet.getLastRow() < 2) return [];
+    const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 4).getValues();
+    const fmt = (v, f) => (v instanceof Date ? Utilities.formatDate(v, TIMEZONE, f) : v);
+    return values.map((v, i) => ({ row: i + 2, month: fmt(v[0], 'yyyy-MM'), site: v[1], where: fmt(v[2], 'yyyy-MM-dd'), text: v[3] }))
+      .filter(r => String(r.text || '').trim());
+  } catch (e) {
+    console.warn('Calendar notes not read: ' + (e && e.message));
+    return [];
+  }
 }
 
 /**
@@ -1479,18 +1914,29 @@ function printMonthlySvg_(plan, y, m, site, settings, layout) {
   }
 
   const rowH = (gridBottom - gridTop) / weeks.length;
+  // Calendar Notes: across empty boxes, or a last line in a box with programs.
+  const placed = printPlaceCalendarNotes_(settings.calendarNotes, y, m, site, weeks,
+    cell => !cell.inMonth || (!(days[cell.day] || []).length && !plan.closed[cell.day]));
   weeks.forEach((row, r) => {
     row.forEach((cell, i) => {
+      const span = placed.spans.filter(sp => sp.r === r && sp.from <= i && i <= sp.to)[0];
+      if (span) {
+        if (span.from === i) {
+          out.push(printMonthlyNoteBox_(L.x0 + i * L.colW, gridTop + r * rowH, (span.to - span.from + 1) * L.colW, rowH,
+            row.slice(span.from, span.to + 1), span.texts, look));
+        }
+        return;
+      }
       out.push(printMonthlyCell_(L.x0 + i * L.colW, gridTop + r * rowH, L.colW, rowH, cell,
         days[cell.day] || [], cell.inMonth ? plan.closed[cell.day] : null, notes,
-        layout === 'compact' ? 'Every-week programs only' : '', look));
+        layout === 'compact' ? 'Every-week programs only' : '', look, { site, notes: placed.dayNotes[cell.day] }));
     });
   });
   out.push(printMonthlyFooter_(settings, look));
   const title = `New Horizons ${site} — ${PRINT_MONTHS[m - 1]} ${y}${layout === 'compact' ? ' (compact)' : ''}`;
   const bg = printBackgroundHref_(settings.backgrounds && settings.backgrounds.monthly, site, layout);
   const pair = printPagePair_(L.W, L.H, title, out.join(''), look, bg);
-  return { svg: pair.page, overlay: pair.overlay, notes };
+  return { svg: pair.page, overlay: pair.overlay, notes, checks: placed.checks };
 }
 
 function printSvgDocument_(w, h, title, body, look) {
@@ -2065,6 +2511,7 @@ function printBuildScheduleFilesNow_(events, todayKey, settingsIn) {
   const manifest = {
     builtAt: new Date().toISOString(), today: todayKey, months: [], weeks: [],
     closures: [], held: [], checks: [], dropped: [], tight: [], links: {}, single,
+    renderAll: String(settings.renderAll || ''),
     backgrounds: Object.assign({}, settings.backgrounds || {})
   };
   const weekEntry = monday => {
@@ -2107,6 +2554,7 @@ function printBuildScheduleFilesNow_(events, todayKey, settingsIn) {
         entry.sites[site][layout] = name;
         entry.sites[site][layout + 'Overlay'] = overlayName;
         built.notes.forEach(n => once(manifest.tight, { day: n.day, site, layout, why: n.why }));
+        built.checks.forEach(c => once(manifest.checks, Object.assign({ site }, c)));
       });
     });
     // Phone slides, one set per week (Max, Dec 15), for this week and next.
@@ -2582,13 +3030,23 @@ function buildPrintScheduleFilesForPublish_(options) {
     const from = printAddDays_(printDayKey_(t.y, t.m, 1), -7);
     const to = printDayKey_(t.m >= 11 ? t.y + 1 : t.y, ((t.m + 1) % 12) + 1, 8);
     const events = printReadCalendarEvents_(from, to);
-    const built = printBuildScheduleFiles_(events, today, Object.assign({}, settings, { wording: readPrintWording_() }));
+    // Rebuild Now (Max, Dec 16: "force rebuild even if there are no changes to
+    // make"): a new token redraws every picture, and every file is checked
+    // against GitHub and pushed again if it isn't there as built.
+    let renderAll = props.getProperty(PRINT_SCHEDULES_RENDER_TOKEN_PROP_KEY) || '';
+    if (opts.redrawAll) {
+      renderAll = String(Date.now());
+      props.setProperty(PRINT_SCHEDULES_RENDER_TOKEN_PROP_KEY, renderAll);
+    }
+    const built = printBuildScheduleFiles_(events, today, Object.assign({}, settings,
+      { wording: readPrintWording_(), calendarNotes: readPrintCalendarNotes_(), renderAll }));
     props.setProperty(PRINT_SCHEDULES_BUILT_PROP_KEY, String(Date.now()));
     return built.files.map(file => ({
       name: `${PRINT_SCHEDULES_FOLDER}/${file.name}`,
       content: file.content,
       hashSource: file.kind === 'manifest' ? publicPagesStableJson_(JSON.parse(file.content)) : file.content,
-      heartbeat: false
+      heartbeat: false,
+      verify: !!opts.redrawAll
     }));
   } catch (err) {
     log(`Printed schedules: not built this run (${String(err).slice(0, 160)}).`);
@@ -2717,6 +3175,8 @@ function toggleSingleCalendarMode() {
 }
 
 const PRINT_WORDING_SHEET = 'Printed Schedule Wording';
+const PRINT_NOTES_SHEET = 'Calendar Notes';
+const PRINT_NOTES_HEADERS = ['Month', 'Site', 'Where', 'Text', 'Notes'];
 const PRINT_WORDING_HEADERS = ['Type', 'Find', 'Show instead', 'Site', 'Date', 'Notes'];
 
 /** The wording sheet's rows, or [] when there is no sheet. Never throws. */
@@ -2755,8 +3215,6 @@ function setUpPrintWordingSheet() {
       ['', 'Knitting', '', 'Ashbridge', '2026-12-24', 'Hide: leaves a program off. Site and Date narrow any row.'],
       ['', 'Glee Club', 'Glee Club [Concert Week]', '', '2026-12-14 to 2026-12-18', 'Title: changes words in a program name; [brackets] add a tag.']
     ]);
-    sheet.getRange(2, 1, 200, 1).setDataValidation(SpreadsheetApp.newDataValidation()
-      .requireValueInList(['Title', 'Tag', 'Label', 'Hide'], true).setAllowInvalid(true).build());
     sheet.getRange(2, 4, 200, 1).setDataValidation(SpreadsheetApp.newDataValidation()
       .requireValueInList(['Ashbridge', 'Narberth'], true).setAllowInvalid(true).build());
     sheet.getRange(2, 5, 200, 1).setNumberFormat('@');
@@ -2765,12 +3223,63 @@ function setUpPrintWordingSheet() {
     sheet.setColumnWidths(2, 4, 220);
     sheet.setColumnWidth(6, 420);
   }
+  // Short and Fit rows (Dec 16) came after the sheet: add their examples once,
+  // below the rows already there, and keep the Type list up to date.
+  const typeCol = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 6).getValues() : [];
+  if (!typeCol.some(v => /^(short|fit)$/i.test(String(v[0]).trim()) || /Short:|Fit:/.test(String(v[5])))) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, 3, 6).setValues([
+      ['', 'Computer Tech Support', 'Tech Help', '', '', 'Short: shorter words or an acronym, used only in a crowded monthly box.'],
+      ['', 'order', PRINT_FIT_STEPS.join(', '), '', '', 'Fit: how a crowded box makes room, in this order. Leave a step out to never use it; add presenters to allow it.'],
+      ['', 'normal size', String(PRINT_MONTHLY.minSize), '', '', 'Fit: text shrinks to this size before any step runs (smallest size sets the smaller text step).']
+    ]);
+  }
+  sheet.getRange(2, 1, Math.max(200, sheet.getMaxRows() - 1), 1).setDataValidation(SpreadsheetApp.newDataValidation()
+    .requireValueInList(['Title', 'Tag', 'Label', 'Hide', 'Short', 'Fit'], true).setAllowInvalid(true).build());
   ss.setActiveSheet(sheet);
   ui.alert('Printed schedule wording',
     'Each row changes what the weekly flyer, monthly calendar, phone slides and text version say.\n\n' +
     'Title: change words in a program name. Tag: rename or remove a tag. Label: replace a line of the design\'s own words. ' +
-    'Hide: leave a program off.\n\nSite and Date are optional. Changes show at the next build; use Rebuild Printed ' +
-    'Schedules Now to see them sooner. A row that changes nothing is listed in the notes on the schedules page.',
+    'Hide: leave a program off. Short: shorter words for a crowded monthly box. Fit: the order a crowded box makes room in ' +
+    `(${PRINT_FIT_STEPS.join(', ')}).\n\nSite and Date are optional; a Date narrows a Short or Fit row to one day's box. ` +
+    'Changes show at the next build; use Rebuild Printed Schedules Now to see them sooner. A row that changes nothing is listed in the notes on the schedules page.',
+    ui.ButtonSet.OK);
+}
+
+/**
+ * Admin ▸ Sign-In & Door ▸ Calendar Notes… (Max, Dec 16): opens the sheet of
+ * words to put in the monthly calendar's empty boxes (or across them), making it
+ * the first time with its headings and an example row switched off (Text blank).
+ */
+function setUpPrintCalendarNotesSheet() {
+  if (!requireAuthorizedAdmin('Calendar Notes')) return;
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ui = SpreadsheetApp.getUi();
+  let sheet = ss.getSheetByName(PRINT_NOTES_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(PRINT_NOTES_SHEET);
+    sheet.getRange(1, 1, 1, PRINT_NOTES_HEADERS.length).setValues([PRINT_NOTES_HEADERS]).setFontWeight('bold');
+    sheet.getRange(2, 1, 200, 1).setNumberFormat('@');
+    sheet.getRange(2, 3, 200, 1).setNumberFormat('@');
+    sheet.getRange(2, 1, 3, 5).setValues([
+      ['2027-01', 'Ashbridge', '', '', 'Example: type words in Text to use a row. Blank Where = the month\'s first empty boxes, joined into one.'],
+      ['2027-01', '', 'last empty boxes', '', 'Where can also be "biggest empty boxes", a date (Jan 6), or "Dec 28 to Dec 31" in one week.'],
+      ['2027-01', '', 'Jan 14', '', 'A date with programs gets the note as its last line, never shortened. Blank Site = both sites.']
+    ]);
+    sheet.getRange(2, 2, 200, 1).setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList(['Ashbridge', 'Narberth'], true).setAllowInvalid(true).build());
+    sheet.setFrozenRows(1);
+    sheet.setColumnWidths(1, 2, 100);
+    sheet.setColumnWidth(3, 160);
+    sheet.setColumnWidth(4, 320);
+    sheet.setColumnWidth(5, 480);
+  }
+  ss.setActiveSheet(sheet);
+  ui.alert('Calendar notes',
+    'Each row puts words on a monthly calendar: in its empty boxes (joined into one box), or as the last line of a day.\n\n' +
+    'Month: 2027-01. Site: Ashbridge, Narberth or blank for both. Where: blank for the first empty boxes, "last empty boxes", ' +
+    '"biggest empty boxes", a date like Jan 6, or "Dec 28 to Dec 31". Text: the words (a line break starts a new line).\n\n' +
+    'Notes stay through every rebuild. Use Rebuild Printed Schedules Now to see them sooner. A note that can\'t be placed is ' +
+    'listed in the notes on the schedules page.',
     ui.ButtonSet.OK);
 }
 
@@ -2790,8 +3299,11 @@ function rebuildPrintSchedulesNow() {
     ui.alert(title, 'Set up Public Pages on GitHub Pages first.', ui.ButtonSet.OK);
     return;
   }
-  const result = publishPublicPagesToGitHub_(buildScheduleSnapshot_(), { printForce: true });
+  const result = publishPublicPagesToGitHub_(buildScheduleSnapshot_(), { printForce: true, printRedrawAll: true });
+  const printed = f => f.indexOf(`${PRINT_SCHEDULES_FOLDER}/`) === 0;
   ui.alert(title, result && result.ok
-    ? `Rebuilt from the calendars. ${result.pushed.length} changed file(s) pushed; the pictures follow in a few minutes.`
+    ? `Rebuilt everything from the calendars. ${result.pushed.filter(printed).length} file(s) pushed and ` +
+      `${(result.checked || []).length} already on the website as built. All the pictures and PDFs are being redrawn; ` +
+      'they follow in a few minutes.'
     : `Not published (${(result && (result.reason || (result.failed[0] || {}).error)) || 'unknown'}).`, ui.ButtonSet.OK);
 }

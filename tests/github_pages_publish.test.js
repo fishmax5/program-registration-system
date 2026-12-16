@@ -429,5 +429,37 @@ sandbox.setUpPublicPagesPublishing();
 ok('it is behind the admin gate, under the name the gate list holds',
   gated && asked === 0 && sandbox.isAdminGatedAction('Set Up GitHub Pages Schedule'));
 
+// ---------------------------------------------------------------------------
+// 10. REBUILD NOW (Max, Dec 16: "force rebuild even if there are no changes to
+//     make"): an unchanged printed file marked verify is checked against
+//     GitHub, left alone when GitHub holds it as built, and pushed again when
+//     it doesn't; ordinary runs still skip it with no request.
+// ---------------------------------------------------------------------------
+reset();
+sandbox.requireAuthorizedAdmin = () => true;
+configure();
+const realPrint = sandbox.buildPrintScheduleFilesForPublish_;
+let printOpts = null;
+sandbox.buildPrintScheduleFilesForPublish_ = o => {
+  printOpts = o;
+  return ['a.svg', 'b.svg'].map(n => ({ name: `print/${n}`, content: `<svg>${n}</svg>`, hashSource: `<svg>${n}</svg>`,
+    heartbeat: false, verify: !!o.redrawAll }));
+};
+const snap = sandbox.buildPublicProgramCalendar();
+sandbox.publishPublicPagesToGitHub_(snap, {});
+ok('rebuild: the first run pushes the printed files', !!repoFiles['print/a.svg'] && !!repoFiles['print/b.svg']);
+requests.length = 0;
+sandbox.publishPublicPagesToGitHub_(snap, {});
+ok('...an ordinary run skips them with no request', requests.length === 0);
+delete repoFiles['print/b.svg'];
+requests.length = 0;
+const again = sandbox.publishPublicPagesToGitHub_(snap, { printForce: true, printRedrawAll: true });
+ok('...Rebuild Now asks the printed build to redraw everything', printOpts.redrawAll === true && printOpts.force === true);
+ok('...checks each file, leaves one GitHub holds as built, and puts back one that is gone',
+  JSON.stringify(Array.from(again.checked)) === JSON.stringify(['print/a.svg'])
+  && again.pushed.indexOf('print/b.svg') >= 0 && !!repoFiles['print/b.svg']
+  && names(puts()).every(n => n !== 'print/a.svg'));
+sandbox.buildPrintScheduleFilesForPublish_ = realPrint;
+
 console.log(fail ? `\n${fail} failed` : '\nAll GitHub Pages publisher checks passed');
 if (fail) process.exit(1);

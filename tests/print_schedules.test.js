@@ -597,7 +597,7 @@ check('wording sheet: titles, tags, labels and hides change every design the sam
   assert.ok(narb.includes('Bingocize') && !narb.includes('Fitness'));
   // Rows that change nothing, or can't be read, are listed; switched-off rows are not.
   const notes = built.manifest.checks.filter(c => /^Wording sheet/.test(c.title));
-  assert.deepStrictEqual(Array.from(notes, c => c.why).sort(), ['Type should be Title, Tag, Label or Hide', 'wording row matched nothing']);
+  assert.deepStrictEqual(Array.from(notes, c => c.why).sort(), ['Type should be Title, Tag, Label, Hide, Short or Fit', 'wording row matched nothing']);
   assert.ok(!notes.some(c => /example/.test(c.title)));
   // No sheet, no change; the rows hold for one build only.
   const plain = P.printBuildScheduleFiles_(ev, '2026-12-13', { sites: ['Ashbridge'], weeklySites: ['Ashbridge'] });
@@ -606,6 +606,166 @@ check('wording sheet: titles, tags, labels and hides change every design the sam
   assert.ok(/menuFn_\('setUpPrintWordingSheet'\)/.test(src));
   assert.strictEqual(typeof P.menu_setUpPrintWordingSheet, 'function');
   assert.ok(/wording: readPrintWording_\(\)/.test(src));
+});
+
+
+// 10. A CROWDED BOX (Max, Dec 16: "cancelation messages should drop first. also
+//     we should be willing to drop last names, switch to acronyms, etc ... the
+//     user should be able to manipulate this").
+const crowdDay = '2027-01-28';
+const crowd = () => [
+  at('Ashbridge', crowdDay, '10:00', '12:00', 'Knit & Chat'),
+  at('Ashbridge', crowdDay, '10:00', '12:00', 'Sen. Cappelletti Satellite Hours'),
+  at('Ashbridge', crowdDay, '10:00', '12:00', 'No Glee Club'),
+  at('Ashbridge', crowdDay, '10:30', '12:00', 'Computer Tech Support w/ Kathy Williams'),
+  at('Ashbridge', crowdDay, '10:30', '11:30', 'Mat Yoga'),
+  at('Ashbridge', crowdDay, '10:30', '12:00', 'World Affairs w/ Dick Bernstein'),
+  at('Ashbridge', crowdDay, '12:00', '2:00', 'Mah Jongg Instruction for Beginners'),
+  at('Ashbridge', crowdDay, '13:00', '15:00', 'American History through Film w/ Bob Bond – The New World'),
+  at('Ashbridge', crowdDay, '13:00', '14:00', 'Zumba Gold w/ Rosanna')
+];
+const dayItems = (events, wording) => {
+  vm.runInContext(`PRINT_WORDING = ${wording ? 'printCompileWording_(' + JSON.stringify(wording) + ')' : 'null'}`, sandbox);
+  return P.printSitePlan_(events, 'Ashbridge', '2027-01-25', '2027-01-29', 'monthly').days[crowdDay];
+};
+const fitDay = (items, h, wording) => {
+  if (wording) vm.runInContext(`PRINT_WORDING = printCompileWording_(${JSON.stringify(wording)})`, sandbox);
+  try { return P.printFitDayItems_(items, MONTHLY.colW - 12, h, { reserveFirst: MONTHLY.numberW, site: 'Ashbridge', day: crowdDay }); }
+  finally { vm.runInContext('PRINT_WORDING = null', sandbox); }
+};
+const said = fit => fit.lines.map(l => l.text).join(' ');
+check('crowded box: roomy boxes are left as they are', () => {
+  const fit = fitDay(dayItems(crowd()).slice(0, 3), 100);
+  assert.deepStrictEqual(Array.from(fit.changes), []);
+  assert.ok(said(fit).includes('No Glee Club'));
+});
+check('crowded box: the cancellation goes first, and alone when that is enough', () => {
+  const items = dayItems(crowd());
+  // A box just one line short at the normal size.
+  const lines = P.printCellLines_(items.map(it => ({ text: P.printMonthlyLabel_(it), red: it.red })), MONTHLY.colW - 12, MONTHLY.minSize, MONTHLY.numberW).length;
+  const fit = fitDay(items, (lines - 1) * MONTHLY.minSize * MONTHLY.lineH + 0.1);
+  assert.deepStrictEqual(Array.from(fit.changes), ['left off No Glee Club']);
+  assert.ok(!said(fit).includes('Glee') && said(fit).includes('Kathy Williams'));
+  assert.ok(fit.fits && fit.size >= MONTHLY.minSize);
+});
+check('crowded box: then short names, last names, subtitles, smaller text, end times, and "+N more"', () => {
+  // Each step only where it saves a line, in the usual order.
+  const stepOf = c => /^left off No /.test(c) ? 0 : /^shortened/.test(c) ? 1 : /last name/.test(c) ? 2
+    : /subtitle/.test(c) ? 3 : /^smaller text/.test(c) ? 4 : /end time/.test(c) ? 5 : /^\+\d more/.test(c) ? 6 : -1;
+  [130, 110, 90, 60].forEach(h => {
+    const fit = fitDay(dayItems(crowd()), h);
+    const steps = fit.changes.map(stepOf);
+    assert.ok(steps.length && steps[0] === 0 && steps.every((n, i) => n >= 0 && (!i || n > steps[i - 1])), `${h}: ${fit.changes.join(' | ')}`);
+    assert.ok(fit.fits && !fit.overflow, `${h} fits`);
+  });
+  const tiny = fitDay(dayItems(crowd()), 60);
+  assert.ok(/\+\d more$/.test(said(tiny)) && tiny.size < MONTHLY.minSize, said(tiny));
+  // The words each step changes.
+  assert.strictEqual(P.printShortName_('Mah Jongg Instruction for Beginners', 'Ashbridge', crowdDay), 'Mah Jongg Instr. for Beg.');
+  assert.strictEqual(P.printFirstNamesOnly_('World Affairs w/ Dick Bernstein'), 'World Affairs w/ Dick');
+  assert.strictEqual(P.printNoSubtitle_('History through Film w/ Bob – The New World [Open to All]'), 'History through Film w/ Bob [Open to All]');
+  assert.strictEqual(P.printNoPresenter_('World Affairs w/ Dick Bernstein [Open to All]'), 'World Affairs [Open to All]');
+});
+check('crowded box: Short rows and a Fit order on the wording sheet change it, one box at a time', () => {
+  const items = dayItems(crowd());
+  const lines = P.printCellLines_(items.map(it => ({ text: P.printMonthlyLabel_(it), red: it.red })), MONTHLY.colW - 12, MONTHLY.minSize, MONTHLY.numberW).length;
+  const h = (lines - 2) * MONTHLY.minSize * MONTHLY.lineH + 0.1;
+  const fit = fitDay(items, h, [
+    { row: 2, type: 'Fit', find: 'order', show: 'end times, short names', date: crowdDay },
+    { row: 3, type: 'Short', find: 'Computer Tech Support', show: 'CTS' }
+  ]);
+  assert.ok(said(fit).includes('No Glee Club'), 'cancellations left out of the order stay');
+  assert.ok(/end time/.test(fit.changes[0]), fit.changes.join(' | '));
+  // On another day the usual order holds.
+  const other = P.printFitDayItems_(items, MONTHLY.colW - 12, h, { reserveFirst: MONTHLY.numberW, site: 'Ashbridge', day: '2027-01-27' });
+  assert.strictEqual(other.changes[0], 'left off No Glee Club');
+  assert.strictEqual(P.printFirstNamesOnly_('Talk w/ Prof. Alyssa Stark [Open to All]'), 'Talk w/ Prof. Stark [Open to All]');
+  assert.strictEqual(P.printFirstNamesOnly_('Chair Yoga w/ Roe [Offsite @ PALM]'), 'Chair Yoga w/ Roe [Offsite @ PALM]');
+  vm.runInContext(`PRINT_WORDING = printCompileWording_(${JSON.stringify([{ row: 3, type: 'Short', find: 'Computer Tech Support', show: 'CTS' }])})`, sandbox);
+  assert.strictEqual(P.printShortName_('Computer Tech Support w/ Kathy', 'Ashbridge', crowdDay), 'CTS w/ Kathy');
+  vm.runInContext('PRINT_WORDING = null', sandbox);
+});
+check('crowded box: bad Fit and Short rows are listed, and the notes say what changed', () => {
+  const ev = crowd().concat([at('Ashbridge', '2027-01-26', '10:00', '11:00', 'Chair Yoga')]);
+  const built = P.printBuildScheduleFiles_(ev, '2026-12-16', { sites: ['Ashbridge'], weeklySites: ['Ashbridge'], wording: [
+    { row: 2, type: 'Fit', find: 'order', show: 'cancellations, haircuts' },
+    { row: 3, type: 'Fit', find: 'normal size', show: '40' },
+    { row: 4, type: 'Short', find: 'Chess', show: '' },
+    { row: 5, type: 'Short', find: 'Zumba Gold', show: 'Zumba' },
+    { row: 6, type: 'Short', find: 'Pottery', show: 'Pot.' }
+  ] });
+  const checks = built.manifest.checks.filter(c => /Wording sheet/.test(c.title)).map(c => c.title.split(':')[0] + ': ' + c.why);
+  assert.ok(checks.some(c => /row 2: Show instead should list steps/.test(c)), checks.join(' | '));
+  assert.ok(checks.some(c => /row 3: Show instead should be a size/.test(c)));
+  assert.ok(checks.some(c => /row 4: Show instead is empty/.test(c)));
+  assert.ok(checks.some(c => /row 6: wording row matched nothing/.test(c)) && !checks.some(c => /row 5/.test(c)));
+  const tight = built.manifest.tight.filter(t => t.day === crowdDay && t.layout === 'full');
+  assert.ok(tight.length === 1 && /^9 programs: left off No Glee Club/.test(tight[0].why), JSON.stringify(tight));
+});
+
+// 11. CALENDAR NOTES (Max, Dec 16: "add text to the empty boxes, or even across
+//     the empty boxes").
+check('calendar notes: across the first empty boxes, as a day\'s last line, and checks for the rest', () => {
+  const ev = crowd().concat([at('Ashbridge', '2027-01-26', '10:00', '11:00', 'Chair Yoga'),
+    at('Ashbridge', '2027-01-06', '10:00', '11:00', 'Chair Yoga')]);
+  const notes = [
+    { row: 2, month: '2027-01', site: 'Ashbridge', where: '', text: 'Happy New Year!\nSee you Jan 4' },
+    { row: 3, month: 'January 2027', site: '', where: 'Jan 26', text: 'Talk at 1 PM & more' },
+    { row: 4, month: '2027-01', site: 'Narberth', where: '', text: 'Only Narberth' },
+    { row: 5, month: '2027-01', site: '', where: 'Jan 5 to Jan 7', text: 'Across a busy day' },
+    { row: 6, month: 'Smarch', site: '', where: '', text: 'Bad month' },
+    { row: 7, month: '2027-01', site: '', where: 'Dec 30 to Dec 31', text: '' }
+  ];
+  const built = P.printBuildScheduleFiles_(ev, '2026-12-16', { sites: ['Ashbridge'], weeklySites: ['Ashbridge'], calendarNotes: notes });
+  const svg = built.files.find(f => f.name === 'monthly-ashbridge-2027-01.svg').content;
+  // Dec 28 to 31 is one box (Jan 1 is closed), with the words as large as fit.
+  const box = /<clipPath id="note-2026-12-28-(\d+)"><rect x="[\d.]+" y="[\d.]+" width="([\d.]+)"/.exec(svg);
+  assert.ok(box && Number(box[2]) === 4 * MONTHLY.colW, 'one box four columns wide');
+  assert.ok(svg.includes('>Happy New Year!<') && svg.includes('>See you Jan 4<'));
+  assert.ok(/font-style="italic"[^>]*>Talk at 1 PM &amp; more</.test(svg) || /Talk at 1 PM &amp; more/.test(svg));
+  assert.ok(!svg.includes('Only Narberth'));
+  assert.ok(built.files.find(f => f.name === 'monthly-ashbridge-2027-01-compact.svg').content.includes('Happy New Year!'));
+  const checks = built.manifest.checks.filter(c => /^Calendar Notes/.test(c.title)).map(c => `${c.title.split(':')[0]}: ${c.why}`);
+  assert.ok(checks.some(c => /row 5: .*not empty/.test(c)), checks.join(' | '));
+  assert.ok(checks.some(c => /row 6: Month should look like/.test(c)));
+  assert.ok(!checks.some(c => /row 7/.test(c)), 'a row with no Text is off');
+  // The note on a busy day is never left off, however crowded the box.
+  const fit = fitDay(dayItems(crowd()), 60);
+  const withNote = P.printFitDayItems_(dayItems(crowd()), MONTHLY.colW - 12, 60, { reserveFirst: MONTHLY.numberW, site: 'Ashbridge', day: crowdDay, notes: ['Bring a friend'] });
+  assert.ok(withNote.lines[withNote.lines.length - 1].note && said(withNote).endsWith('Bring a friend'));
+  assert.ok(fit.lines.length >= withNote.lines.length - 1);
+  // The menu item and its usage wrapper; the publish build reads the sheet.
+  assert.ok(/menuFn_\('setUpPrintCalendarNotesSheet'\)/.test(src));
+  assert.strictEqual(typeof P.menu_setUpPrintCalendarNotesSheet, 'function');
+  assert.ok(/calendarNotes: readPrintCalendarNotes_\(\)/.test(src));
+});
+check('calendar notes: where words', () => {
+  assert.strictEqual(P.printNoteMonth_('Jan 2027'), '2027-01');
+  assert.strictEqual(P.printNoteMonth_('2027-01-15'), '2027-01');
+  assert.strictEqual(P.printNoteDay_('Dec 31', '2027-01'), '2026-12-31');
+  assert.strictEqual(P.printNoteDay_('2/1', '2027-01'), '2027-02-01');
+  assert.strictEqual(P.printNoteDay_('Jan 6th', '2027-01'), '2027-01-06');
+  assert.strictEqual(P.printNoteDay_('June 6', '2027-01'), '');
+});
+
+// 12. REBUILD NOW redraws every picture: a new token in print.json, kept by
+//     ordinary builds so nothing is redrawn twice.
+check('rebuild now: a new redraw token, the files marked for checking, and ordinary builds keep it', () => {
+  const TOKEN_KEY = K('PRINT_SCHEDULES_RENDER_TOKEN_PROP_KEY');
+  props[SETTINGS_KEY] = JSON.stringify({ enabled: true });
+  delete props[TOKEN_KEY];
+  const manifestOf = files => JSON.parse(files.find(f => /print\.json$/.test(f.name)).content);
+  const read = sandbox.printReadCalendarEvents_;
+  sandbox.printReadCalendarEvents_ = () => [];
+  try {
+  const forced = P.buildPrintScheduleFilesForPublish_({ force: true, redrawAll: true });
+  assert.ok(forced.length && forced.every(f => f.verify === true));
+  const token = props[TOKEN_KEY];
+  assert.ok(token && manifestOf(forced).renderAll === token);
+  const plain = P.buildPrintScheduleFilesForPublish_({ force: true });
+  assert.ok(plain.every(f => f.verify === false) && manifestOf(plain).renderAll === token);
+  } finally { sandbox.printReadCalendarEvents_ = read; delete props[SETTINGS_KEY]; }
+  assert.ok(/printRedrawAll: true/.test(src) && /'\*\*\/print\/print\.json'/.test(require('fs').readFileSync(require('path').join(__dirname, '../tools/print-schedules/render-print.yml'), 'utf8')));
 });
 
 if (failures) { console.log(`${failures} failing`); process.exit(1); }

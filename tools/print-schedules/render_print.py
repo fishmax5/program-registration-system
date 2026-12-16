@@ -154,6 +154,13 @@ def main(dirs):
         except (OSError, ValueError):
             old = {}
         new = {}
+        # Rebuild Printed Schedules Now puts a new token in print.json, which
+        # redraws every picture even when no SVG changed.
+        try:
+            with open(os.path.join(folder, 'print.json'), encoding='utf-8') as f:
+                redraw = str(json.load(f).get('renderAll') or '')
+        except (OSError, ValueError, AttributeError):
+            redraw = ''
         for name in sorted(os.listdir(folder)):
             if not name.endswith('.svg'):
                 continue
@@ -161,7 +168,7 @@ def main(dirs):
             base = src[:-4]
             # Overlays carry no background, so new art doesn't redraw them.
             extra = '' if name.endswith('-overlay.svg') else art
-            key = hashlib.sha256((digest_files([src]) + extra + FONTS).encode()).hexdigest()
+            key = hashlib.sha256((digest_files([src]) + extra + FONTS + (('redraw:' + redraw) if redraw else '')).encode()).hexdigest()
             for ext in ('.png', '.pdf'):
                 out = base + ext
                 if old.get(name + ext) == key and os.path.exists(out):
