@@ -115,8 +115,23 @@ The weekly flyer follows Max's Canva flyers ("Week of Dec 14 2026" for the look,
 "Week of Dec 21 2026" for the spacing): teal header with the template's sizes, a cream
 page with a beige band on Tuesday and Thursday (`highlights.dayBand`, `#f1e6dc` by
 default), times in Lato Bold right-aligned, and each day only as tall as its rows. A
-closed day is one red line with no dot. It needs `fonts/Lato-Bold.ttf` and
-`fonts/Lato-Black.ttf` (OFL) installed where the PNGs are drawn.
+closed day is one red line. It needs `fonts/Lato-Regular.ttf`, `fonts/Lato-Bold.ttf`
+and `fonts/Lato-Black.ttf` (OFL) installed where the PNGs are drawn.
+
+## Legibility and tags (Max's review, Dec 16)
+
+- Every tag goes at the end of the title in square brackets, sign-up status first:
+  `Intro to T'ai Chi [Waitlisting] [Week 14 of 15]`, `Chair Yoga w/ Roe [Offsite @ PALM]`.
+  Tags are drawn in Lato Regular (gray on the weekly flyer) so the program name stands out.
+- `[No Registration]` prints as `[Invite Only]` (Friday T'ai Chi).
+- The weekly flyer says Zoom in words (`[Zoom]`, `[Also on Zoom]`) instead of hollow and
+  filled dots. The monthly keeps Max's `(Z)` / `(H)`, which its footer explains.
+- A cancelled program ("No Glee Club") sits at its own time, not at the end of the day.
+- Single calendar mode tags the other site as `[At Narberth]` and drops "in Narberth" from the title.
+- Colors pass WCAG AA: day names `#6b5220`, tags `#4f5c5a`, the Zoom bar `#2f7a1f`, a white website line.
+- Each QR code on the weekly flyer has a caption ("Annual Appeal", "All Our Links").
+- `schedule-text.html` is a text version of every schedule (ids like `ashbridge-this-week`),
+  linked from the gallery and from the website code; gallery pictures have alt text that says what they are.
 
 ## For the website: links that never change
 
