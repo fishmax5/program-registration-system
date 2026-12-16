@@ -2222,7 +2222,16 @@ for itself. Each is split down the middle:
 | `Times_Seen`, `First_Seen`, `Last_Seen`, `Locations` | `Confirmed_Member`, `Usual_Guests`, `Dietary_Notes`, `Contact`, `Staff_Notes` |
 
 This is where "Marion always brings her sister" or "cold lunch only, no dairy"
-lives. People stay on the roll even after their sessions age out, so the notes
+lives.
+
+**The same person twice?** (a misspelling, a first name only, someone first
+entered as another member's guest.) Use **Rosters & Sharing ▸ 🧩 Merge Two
+Members…**. It lists likely duplicates with the reason for each, or you can
+type any two names. You pick the name to keep; their sign-ups, attendance,
+club and standing-needs rows move to it, and the door app still finds them by
+either name. Nothing merges on its own: couples often share a phone or email.
+**Not the same** stops a pair being suggested again, and every merge has an
+**Undo** in the same window. People stay on the roll even after their sessions age out, so the notes
 don't evaporate. `Confirmed_Member` is a plain checkbox — tick it once you've
 personally verified someone as a real member, independent of how many times
 the recomputed history shows them attending.

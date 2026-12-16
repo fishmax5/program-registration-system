@@ -215,41 +215,7 @@ function applyMemberNameCorrection(oldName, newName) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let changed = 0;
   const rewriteColumns = (sheetName, columns) => {
-    const sheet = ss ? ss.getSheetByName(sheetName) : null;
-    if (!sheet) return;
-    const lastRow = sheet.getLastRow();
-    const lastCol = sheet.getLastColumn();
-    if (lastRow < 1 || lastCol < 1) return;
-    const grid = sheet.getRange(1, 1, lastRow, lastCol).getValues();
-    // THE COLUMNS ARE FOUND, NOT ASSUMED, and the header rows found with
-    // them: these tabs put their headers in different places (row 2 on a
-    // memory tab, once per section on a sectioned one) and a column can have
-    // drifted sideways since HEADERS was written. Any row carrying one of the
-    // wanted header names IS a header row — it is skipped, and its positions
-    // are what the rows under it are read through.
-    const wanted = {};
-    columns.forEach(h => { wanted[normalizeHeaderText(h)] = true; });
-    const headerRows = {};
-    const nameCols = {};
-    grid.forEach((row, i) => {
-      let isHeader = false;
-      row.forEach((cell, c) => {
-        if (!wanted[normalizeHeaderText(cell)]) return;
-        isHeader = true;
-        nameCols[c] = true;
-      });
-      if (isHeader) headerRows[i] = true;
-    });
-    const cols = Object.keys(nameCols).map(Number);
-    if (!cols.length) return;
-    grid.forEach((row, i) => {
-      if (headerRows[i]) return;
-      cols.forEach(c => {
-        if (normalizeNameKey(row[c]) !== fromKey) return;
-        sheet.getRange(i + 1, c + 1).setValue(to);
-        changed++;
-      });
-    });
+    changed += rewriteMemberNameColumns_(ss, sheetName, columns, fromKey, to);
   };
 
   rewriteColumns(SHEET_NAMES.REGISTRANT_DASH, ['Name', 'Primary_Registrant']);
@@ -265,6 +231,87 @@ function applyMemberNameCorrection(oldName, newName) {
   invalidateHouseholdIndexMemo();
   log(`✏️ "${from}" is now "${to}" — ${changed} cell(s) rewritten.`);
   return changed;
+}
+
+/**
+ * THE CELL REWRITE BEHIND A CORRECTION, on one tab. Every cell in `columns`
+ * whose name key is `fromKey` becomes `to`; returns how many changed.
+ *
+ * Lifted out of applyMemberNameCorrection() so the member merge (99zzt) can
+ * run the same scan on Club_Members and Regular_Needs, and run it BACKWARDS to
+ * undo one. `opts` is for that:
+ *
+ *   opts.accept(info)    return false to leave this cell alone
+ *   opts.onChange(info)  told about each cell after it is written
+ *
+ * where info = { sheetName, header, fingerprint }. The FINGERPRINT is the rest
+ * of the row (every cell that is not one of `columns`), hashed: a row's
+ * position on these tabs is not stable between a merge and its undo (rows are
+ * added, sorted, removed), so an undo finds "the club row that was Bob's" by
+ * what else that row says, never by where it used to be.
+ */
+function rewriteMemberNameColumns_(ss, sheetName, columns, fromKey, to, opts) {
+  const o = opts || {};
+  const sheet = ss ? ss.getSheetByName(sheetName) : null;
+  if (!sheet || !fromKey) return 0;
+  const lastRow = sheet.getLastRow();
+  const lastCol = sheet.getLastColumn();
+  if (lastRow < 1 || lastCol < 1) return 0;
+  const grid = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+  // THE COLUMNS ARE FOUND, NOT ASSUMED, and the header rows found with
+  // them: these tabs put their headers in different places (row 2 on a
+  // memory tab, once per section on a sectioned one) and a column can have
+  // drifted sideways since HEADERS was written. Any row carrying one of the
+  // wanted header names IS a header row — it is skipped, and its positions
+  // are what the rows under it are read through.
+  const wanted = {};
+  columns.forEach(h => { wanted[normalizeHeaderText(h)] = true; });
+  const headerRows = {};
+  const nameCols = {};
+  grid.forEach((row, i) => {
+    let isHeader = false;
+    row.forEach((cell, c) => {
+      const text = normalizeHeaderText(cell);
+      if (!wanted[text]) return;
+      isHeader = true;
+      nameCols[c] = text;
+    });
+    if (isHeader) headerRows[i] = true;
+  });
+  const cols = Object.keys(nameCols).map(Number);
+  if (!cols.length) return 0;
+  let changed = 0;
+  grid.forEach((row, i) => {
+    if (headerRows[i]) return;
+    let fingerprint = null;
+    cols.forEach(c => {
+      if (normalizeNameKey(row[c]) !== fromKey) return;
+      let info = null;
+      if (o.accept || o.onChange) {
+        if (fingerprint === null) fingerprint = memberRowFingerprint_(row, cols);
+        info = { sheetName: sheetName, header: nameCols[c], fingerprint: fingerprint };
+        if (o.accept && !o.accept(info)) return;
+      }
+      sheet.getRange(i + 1, c + 1).setValue(to);
+      changed++;
+      if (o.onChange) o.onChange(info);
+    });
+  });
+  return changed;
+}
+
+/** A short, stable hash of a row's cells outside `skipCols` (see above). */
+function memberRowFingerprint_(row, skipCols) {
+  const skip = {};
+  (skipCols || []).forEach(c => { skip[c] = true; });
+  const text = (row || []).map((cell, c) => {
+    if (skip[c]) return '';
+    if (cell instanceof Date) return String(cell.getTime());
+    return String(cell === null || cell === undefined ? '' : cell).trim();
+  }).join('\u241f');
+  let hash = 5381;
+  for (let i = 0; i < text.length; i++) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+  return hash.toString(16);
 }
 
 // -------------------------------------------------------------- households

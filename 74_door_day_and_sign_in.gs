@@ -590,6 +590,9 @@ function readWalkInMembers() {
   if (walkInMembersMemo) return walkInMembersMemo;
   const out = [];
   const seen = {};
+  // Every OLD spelling a person has been merged or corrected away from (99zzt),
+  // so the desk still finds "Bob Smyth" by typing what the form used to say.
+  const aliases = memberNameAliasesByKey_();
   collectKnownMembers().forEach(name => {
     const key = normalizeNameKey(name);
     if (!key || seen[key]) return;
@@ -599,7 +602,8 @@ function readWalkInMembers() {
     // typing "Bob", because that is what the form said and what the desk
     // calls him (memberSearchNames(), 77_households_and_names.gs). It is the
     // one extra field a tablet by the front door has any business carrying.
-    out.push({ name, key, search: memberSearchNames(name, '').join(' ').toLowerCase() });
+    const search = memberSearchNames(name, '').concat(aliases[key] || []).join(' ').toLowerCase();
+    out.push({ name, key, search });
   });
   out.sort((a, b) => a.name.localeCompare(b.name));
   walkInMembersMemo = out.slice(0, WALK_IN_MAX_MEMBERS);

@@ -44,6 +44,9 @@ const SHEET_NAMES = {
   LUNCH_SCHEDULE: 'Lunch_Schedule',
   TRIAGE: 'Deleted_Event_Triage',
   MEMBER_ROLL: 'Member_Roll',
+  // The member merge's receipt (99zzt): one row per merge, per undo and per
+  // "not the same person". A back-room tab (99zp) — the dialog reads it out.
+  MEMBER_MERGES: 'Member_Merges',
   // EVERYTHING STANDING THAT IS TRUE OF A PROGRAM, on one row.
   //
   // This was two tabs — Program_Options ("the big room, and about twelve
@@ -767,6 +770,15 @@ defineLazyGlobal_('HEADERS', () => ({
    * Club_Key is the machine key (computeClubKey()) — hidden, and the thing
    * that keeps a Regular club's roster attached across a new form every month.
    */
+  /**
+   * Member_Merges — the member merge's receipt (99zzt). One row per merge staff
+   * confirmed, and one per pair they said are NOT the same person, so the
+   * review list stops offering it. Undo_Data is what an undo needs to put
+   * things back (JSON); Undone_On is stamped when somebody does.
+   */
+  Member_Merges: [
+    'Merge_ID', 'When', 'By', 'Action', 'Kept', 'Absorbed', 'Reason', 'Moved', 'Undo_Data', 'Undone_On'
+  ],
   Club_Members: [
     'Club', 'Location', 'Name', 'Person_Type', 'Primary_Registrant',
     'Phone', 'Email', 'Lunch', 'Joined_On', 'Active', 'Source', 'Staff_Notes', 'Club_Key'

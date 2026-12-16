@@ -143,7 +143,13 @@ const LEDGER_SOURCES = Object.freeze({
   // which moved live dates with their calendar events; these people had
   // already been taken off every roster, and "who put them back" is the
   // question this answers.
-  TRIAGE_MOVE: 'triage-move'
+  TRIAGE_MOVE: 'triage-move',
+  // Two roll records staff said are ONE PERSON (99zzt): every registration
+  // under the absorbed spelling renamed to the kept one, or put back by its
+  // undo. Not `dedupe`, which folds two ROWS on one session; this renames a
+  // person across every session they have, and "why does Bob's whole history
+  // say Robert now" is the question it answers.
+  MEMBER_MERGE: 'member-merge'
 });
 
 /** Every source, for validation. */

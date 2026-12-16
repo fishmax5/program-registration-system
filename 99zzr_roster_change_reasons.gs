@@ -98,6 +98,7 @@ const ROSTER_REASON_ACTORS = Object.freeze({
   'restore-from-copy': 'office',
   'triage-move': 'office',
   'relocate': 'office',
+  'member-merge': 'office',
   'club': 'club',
   'leader-sheet': 'leader',
   'leader-page': 'leader'
@@ -217,7 +218,14 @@ function rosterReasonCandidateBears_(change, c) {
     if (kind === 'corrected') return payload.Party_Size !== undefined;
     return kind === 'registered' || kind === 'merged';
   }
-  if (kind === 'corrected') return c.role === 'renamed';
+  if (kind === 'corrected') {
+    if (c.role === 'renamed') return true;
+    // The OLD spelling's side of a rename: the line that vanished is the same
+    // person, now under another name (a member merge, 99zzt). Without this the
+    // leader reads it as a dropout, which is the Marge email again.
+    return change.kind === 'left' && c.role === 'self' && !!payload.Name &&
+      normalizeNameKey(payload.Name) !== normalizeNameKey(c.entry.name);
+  }
   return true;
 }
 
@@ -277,6 +285,11 @@ function rosterReasonWords_(change, c, sessions, programKey) {
       return to ? `moved to ${to}` : 'moved to another date';
     }
     if (c.role !== 'self') return '';
+    if (e.kind === 'corrected' && payload.Name) {
+      const now = titleCaseLeaderAlertName(normalizeNameKey(payload.Name));
+      return now ? `same person, now listed as ${now}; not a cancellation`
+        : 'same person, name spelling corrected by the office; not a cancellation';
+    }
     if (e.kind === 'superseded') return 'replaced by a newer sign-up from the same person';
     if (e.kind !== 'removed') return '';
     if (duplicateNote) return 'duplicate sign-up removed by the office; not a cancellation';
