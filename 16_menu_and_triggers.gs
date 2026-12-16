@@ -484,6 +484,7 @@ function buildCoordinatorMenu_(ui, title, role) {
       // One calendar for both sites, with site labels (99zzs). Off by default.
       .addItem('Single Calendar Mode (on/off)\u2026', menuFn_('toggleSingleCalendarMode'))
       .addItem('Printed Schedule Wording\u2026', menuFn_('setUpPrintWordingSheet'))
+      .addItem('Calendar Notes\u2026', menuFn_('setUpPrintCalendarNotesSheet'))
       .addItem('Rebuild Printed Schedules Now', menuFn_('rebuildPrintSchedulesNow'))
       // The check-in page queues its marks and a trigger writes them; this is
       // the "write them NOW" for somebody standing over the tab wondering

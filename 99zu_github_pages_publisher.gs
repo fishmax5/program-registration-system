@@ -324,13 +324,15 @@ function publicPagesPutFile_(settings, token, name, content, knownSha) {
 // ----------------------------------------------------------------------------
 
 /**
- * PUSHES WHAT CHANGED. Returns { ok, reason, pushed, skipped, failed } and never
- * throws. `options.force` pushes every file regardless of its digest (the setup
- * flow's first publish).
+ * PUSHES WHAT CHANGED. Returns { ok, reason, pushed, skipped, checked, failed }
+ * and never throws. `options.force` pushes every file regardless of its digest
+ * (the setup flow's first publish). `options.printRedrawAll` (Rebuild Printed
+ * Schedules Now) builds the printed schedules with a new redraw token and checks
+ * each unchanged one against GitHub (`checked`), pushing it again if it differs.
  */
 function publishPublicPagesToGitHub_(snapshot, options) {
   const opts = options || {};
-  const result = { ok: false, reason: '', pushed: [], skipped: [], failed: [] };
+  const result = { ok: false, reason: '', pushed: [], skipped: [], checked: [], failed: [] };
   try {
     const settings = readPublicPagesSettings_();
     const token = readPublicPagesToken_();
@@ -344,8 +346,9 @@ function publishPublicPagesToGitHub_(snapshot, options) {
     // runs cost nothing.
     const files = buildPublicStaticFiles_(snapshot)
       .concat(buildPrintScheduleFilesForPublish_({
-        force: !!(opts.force || opts.printForce),
-        afterSync: !!opts.printAfterSync
+        force: !!(opts.force || opts.printForce || opts.printRedrawAll),
+        afterSync: !!opts.printAfterSync,
+        redrawAll: !!opts.printRedrawAll
       }));
     let touched = false;
 
@@ -355,7 +358,17 @@ function publishPublicPagesToGitHub_(snapshot, options) {
         const entry = state.files[file.name];
         const current = entry && entry.hash === digest;
         const beating = file.heartbeat && entry && (now - Number(entry.at || 0)) >= PUBLIC_PAGES_HEARTBEAT_MS;
-        if (current && !beating && !opts.force) { result.skipped.push(file.name); return; }
+        if (current && !beating && !opts.force && !file.verify) { result.skipped.push(file.name); return; }
+        // A file marked verify (Rebuild Printed Schedules Now) is pushed again
+        // only when GitHub doesn't hold it as built (deleted, or edited there).
+        if (current && !beating && !opts.force && file.verify) {
+          const remote = publicPagesGetRemote_(settings, token, file.name);
+          if (!remote.error && remote.found &&
+              remote.contentB64 === Utilities.base64Encode(file.content, Utilities.Charset.UTF_8)) {
+            result.checked.push(file.name);
+            return;
+          }
+        }
 
         const put = publicPagesPutFile_(settings, token, file.name, file.content, entry && entry.sha);
         if (!put.ok) {
