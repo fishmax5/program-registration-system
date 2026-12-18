@@ -342,12 +342,13 @@ function publishPublicPagesToGitHub_(snapshot, options) {
     const state = readPublicPagesState_(settings);
     const now = Date.now();
     // The printed schedules (99zzs) ride along: [] unless turned on, and [] unless
-    // a build is due (after a calendar sync, each morning, or forced), so most
-    // runs cost nothing.
+    // a build is due (after a calendar sync, after a queued calendar edit (99zzu),
+    // each morning, or forced), so most runs cost nothing.
     const files = buildPublicStaticFiles_(snapshot)
       .concat(buildPrintScheduleFilesForPublish_({
         force: !!(opts.force || opts.printForce || opts.printRedrawAll),
         afterSync: !!opts.printAfterSync,
+        afterChange: !!opts.printAfterChange,
         redrawAll: !!opts.printRedrawAll
       }));
     let touched = false;
