@@ -57,7 +57,10 @@
 // when a calendar sync finishes, once each morning from 6 AM (skipped if a
 // sync already built that day; the daily sync runs at 5), and on Rebuild
 // Printed Schedules Now — never on every hourly public pages run (Max, Dec 15:
-// hourly was far too often). It pushes only files whose content changed.
+// hourly was far too often). And since Dec 18 (Max: "rebuild after each
+// relevant cal change") a few minutes after a calendar edit that touches the
+// printed months — batched and only when the printed input really moved; the
+// queue and its trigger are 99zzu. It pushes only files whose content changed.
 //
 // QR CODES are drawn here (printQrMatrix_, byte mode, level M), not copied
 // from Canva, so their targets are settings, not pictures.
@@ -72,6 +75,15 @@ const PRINT_SCHEDULES_RENDER_TOKEN_PROP_KEY = 'PRINT_SCHEDULES_RENDER_TOKEN_V1';
 // builds, unless something already built that day.
 const PRINT_SCHEDULES_MORNING_HOUR = 6;
 const PRINT_SCHEDULES_FOLDER = 'print';
+// What the last build was drawn FROM (99zzu, Dec 18): a digest of the events,
+// wording, notes, settings and day. A build after a calendar edit whose input
+// digest matches draws nothing — a description edit, or the script's own
+// registration-link writes, changes no printed line.
+const PRINT_SCHEDULES_INPUT_PROP_KEY = 'PRINT_SCHEDULES_INPUT_V1';
+// Short hashes of the calendar event ids the last build read (99zzu). An edit
+// to one of them is a printed change even when its NEW date is outside the
+// printed months — the event was moved off a printed calendar.
+const PRINT_SCHEDULES_EVENT_IDS_PROP_KEY = 'PRINT_SCHEDULES_EVENT_IDS_V1';
 
 const PRINT_SCHEDULES_DEFAULTS = {
   enabled: false,
@@ -2968,7 +2980,11 @@ ${sections.join('\n')}
 // Reading the calendars (titles, times, all-day flags, locations — nothing else)
 // ----------------------------------------------------------------------------
 
-function printReadCalendarEvents_(fromKey, toKeyExclusive) {
+/**
+ * `uids`, when given, collects each event's iCalUID (99zzu remembers them as
+ * short hashes so a later edit to one of these events is known to matter).
+ */
+function printReadCalendarEvents_(fromKey, toKeyExclusive, uids) {
   const tz = TIMEZONE;
   const from = Utilities.parseDate(`${fromKey} 00:00`, tz, 'yyyy-MM-dd HH:mm');
   const to = Utilities.parseDate(`${toKeyExclusive} 00:00`, tz, 'yyyy-MM-dd HH:mm');
@@ -2978,6 +2994,7 @@ function printReadCalendarEvents_(fromKey, toKeyExclusive) {
     const cal = CalendarApp.getCalendarById(id);
     if (!cal) throw new Error(`calendar ${name} is not reachable`);
     cal.getEvents(from, to).forEach(ev => {
+      if (uids) { try { uids.push(String(ev.getId() || '')); } catch (err) { /* the build never needs it */ } }
       const title = String(ev.getTitle() || '');
       let location = '';
       try { location = String(ev.getLocation() || ''); } catch (err) { location = ''; }
@@ -3000,13 +3017,34 @@ function printReadCalendarEvents_(fromKey, toKeyExclusive) {
 }
 
 /**
- * Whether this run builds (Max, Dec 15): always when forced (the menu) or at
- * the end of a calendar sync; otherwise only the first run of the day at or
- * after PRINT_SCHEDULES_MORNING_HOUR, and not if anything built today. Pure.
+ * Whether this run builds (Max, Dec 15): always when forced (the menu), at
+ * the end of a calendar sync, or after a calendar edit queued by 99zzu (Max,
+ * Dec 18; that one still draws nothing if its input is unchanged); otherwise
+ * only the first run of the day at or after PRINT_SCHEDULES_MORNING_HOUR, and
+ * not if anything built today. Pure.
  */
 function printBuildIsDue_(opts, nowDay, nowHour, lastDay) {
-  if (opts.force || opts.afterSync) return true;
+  if (opts.force || opts.afterSync || opts.afterChange) return true;
   return nowHour >= PRINT_SCHEDULES_MORNING_HOUR && lastDay !== nowDay;
+}
+
+/**
+ * The days every build reads: a week before the first of this month through
+ * the 8th of the month after next (this month, next month, and the weeks
+ * that run into them). Shared with 99zzu, which asks whether a calendar edit
+ * landed inside them. Pure.
+ */
+function printBuildWindow_(today) {
+  const t = printParseDay_(today);
+  return {
+    from: printAddDays_(printDayKey_(t.y, t.m, 1), -7),
+    to: printDayKey_(t.m >= 11 ? t.y + 1 : t.y, ((t.m + 1) % 12) + 1, 8)
+  };
+}
+
+/** SHA-256 of what a build is drawn from, or '' when it can't be taken (then nothing is ever skipped). */
+function printInputFingerprint_(parts) {
+  try { return publicPagesDigest_(JSON.stringify(parts)); } catch (err) { return ''; }
 }
 
 /**
@@ -3026,10 +3064,21 @@ function buildPrintScheduleFilesForPublish_(options) {
     const hour = Number(Utilities.formatDate(now, TIMEZONE, 'H'));
     const lastDay = last > 0 ? Utilities.formatDate(new Date(last), TIMEZONE, 'yyyy-MM-dd') : '';
     if (!printBuildIsDue_(opts, today, hour, lastDay)) return [];
-    const t = printParseDay_(today);
-    const from = printAddDays_(printDayKey_(t.y, t.m, 1), -7);
-    const to = printDayKey_(t.m >= 11 ? t.y + 1 : t.y, ((t.m + 1) % 12) + 1, 8);
-    const events = printReadCalendarEvents_(from, to);
+    const startedAt = now.getTime();
+    const win = printBuildWindow_(today);
+    const uids = [];
+    const events = printReadCalendarEvents_(win.from, win.to, uids);
+    const wording = readPrintWording_();
+    const calendarNotes = readPrintCalendarNotes_();
+    // After a calendar edit (99zzu), draw only if something printed moved:
+    // the same events, words, notes, settings and day draw the same files.
+    const fingerprint = printInputFingerprint_({ today, events, wording, calendarNotes, settings });
+    if (opts.afterChange && !opts.force && fingerprint &&
+        fingerprint === props.getProperty(PRINT_SCHEDULES_INPUT_PROP_KEY)) {
+      printRememberBuildInputs_(props, uids, '', startedAt);
+      log('Printed schedules: a calendar edit changed nothing printed — not redrawn.');
+      return [];
+    }
     // Rebuild Now (Max, Dec 16: "force rebuild even if there are no changes to
     // make"): a new token redraws every picture, and every file is checked
     // against GitHub and pushed again if it isn't there as built.
@@ -3039,8 +3088,9 @@ function buildPrintScheduleFilesForPublish_(options) {
       props.setProperty(PRINT_SCHEDULES_RENDER_TOKEN_PROP_KEY, renderAll);
     }
     const built = printBuildScheduleFiles_(events, today, Object.assign({}, settings,
-      { wording: readPrintWording_(), calendarNotes: readPrintCalendarNotes_(), renderAll }));
+      { wording, calendarNotes, renderAll }));
     props.setProperty(PRINT_SCHEDULES_BUILT_PROP_KEY, String(Date.now()));
+    printRememberBuildInputs_(props, uids, fingerprint, startedAt);
     return built.files.map(file => ({
       name: `${PRINT_SCHEDULES_FOLDER}/${file.name}`,
       content: file.content,
@@ -3051,6 +3101,22 @@ function buildPrintScheduleFilesForPublish_(options) {
   } catch (err) {
     log(`Printed schedules: not built this run (${String(err).slice(0, 160)}).`);
     return [];
+  }
+}
+
+/**
+ * After a build (or a check that found nothing to draw): which events it read
+ * and what it was drawn from, for 99zzu's next decision, and the queued
+ * calendar edits it answered are cleared. Edits queued after `startedAt` stay
+ * queued, since this read may have missed them. Never throws.
+ */
+function printRememberBuildInputs_(props, uids, fingerprint, startedAt) {
+  try {
+    props.setProperty(PRINT_SCHEDULES_EVENT_IDS_PROP_KEY, printEventIdHashes_(uids));
+    if (fingerprint) props.setProperty(PRINT_SCHEDULES_INPUT_PROP_KEY, fingerprint);
+    clearPrintChangeIfAnswered_(props, startedAt);
+  } catch (err) {
+    log(`Printed schedules: could not note what this build read (${String(err).slice(0, 120)}).`);
   }
 }
 
@@ -3114,7 +3180,8 @@ function setUpPrintSchedules() {
     return answer.getSelectedButton() === ui.Button.OK ? String(answer.getResponseText() || '').trim() : null;
   };
   const onOff = ask(1, `${describePrintSchedulesStatus_()}\n\nType ON to build and publish the monthly calendars and weekly flyers ` +
-    'after each calendar sync and each morning, OFF to stop, or leave blank to keep it as it is.');
+    'after each calendar sync, a few minutes after a calendar edit that changes them, and each morning, ' +
+    'OFF to stop, or leave blank to keep it as it is.');
   if (onOff === null) return;
   const links = ask(2, 'Optional: new QR links, one per line, as\n  links https://…\n  donate https://…\n  flyer https://… Label\n' +
     'Use - in place of a link to remove that code. Leave blank to keep them.');

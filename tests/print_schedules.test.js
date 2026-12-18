@@ -605,7 +605,7 @@ check('wording sheet: titles, tags, labels and hides change every design the sam
   // The menu item and its usage wrapper; the publish build reads the sheet.
   assert.ok(/menuFn_\('setUpPrintWordingSheet'\)/.test(src));
   assert.strictEqual(typeof P.menu_setUpPrintWordingSheet, 'function');
-  assert.ok(/wording: readPrintWording_\(\)/.test(src));
+  assert.ok(/const wording = readPrintWording_\(\)/.test(src) && /wording, calendarNotes, renderAll/.test(src));
 });
 
 
@@ -737,7 +737,7 @@ check('calendar notes: across the first empty boxes, as a day\'s last line, and 
   // The menu item and its usage wrapper; the publish build reads the sheet.
   assert.ok(/menuFn_\('setUpPrintCalendarNotesSheet'\)/.test(src));
   assert.strictEqual(typeof P.menu_setUpPrintCalendarNotesSheet, 'function');
-  assert.ok(/calendarNotes: readPrintCalendarNotes_\(\)/.test(src));
+  assert.ok(/const calendarNotes = readPrintCalendarNotes_\(\)/.test(src) && /wording, calendarNotes, renderAll/.test(src));
 });
 check('calendar notes: where words', () => {
   assert.strictEqual(P.printNoteMonth_('Jan 2027'), '2027-01');

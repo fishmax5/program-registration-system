@@ -234,6 +234,11 @@ function applyCalendarDeltaToSheets(calendarId, changedEvents) {
 
   if (!relevant) {
     log(`Calendar delta for "${locationName}" contained ${changedEvents.length} change(s), none relevant to tracked sessions — skipping a full sync.`);
+    // The printed schedules print more than the sessions do — "No Glee Club",
+    // closures, tentative titles held back — so an edit the sync ignores may
+    // still change a printed calendar. 99zzu queues a batched rebuild for that;
+    // the full sync below rebuilds them itself when it finishes. Never throws.
+    queuePrintRebuildForCalendarChanges_(calendarId, changedEvents);
     return;
   }
 
