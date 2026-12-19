@@ -401,6 +401,16 @@ for that reason.
 they go into the Apps Script project unchanged — via a GitHub-sync browser
 extension in the editor, or `clasp push`.
 
+**Merges to main push themselves** (`.github/workflows/push-to-apps-script.yml`,
+December 2026) once the repository secret `CLASPRC_JSON` holds a `clasp login`.
+The run tests first, then pulls the live project and compares
+(`tools/apps_script_push_check.js`, `tests/apps_script_push_check.test.js`):
+`clasp push` replaces the project wholesale, so a file that exists only in Apps
+Script, or a different `appsscript.json`, stops the run until someone re-runs
+it by hand with the matching box ticked. It never runs a menu item or makes a
+web app version. Never give it a `pull_request` trigger: the job holds a
+Google sign-in.
+
 Filenames should survive intact — the prefixes are how the project is
 organized and how these tables are indexed. They are no longer *load-bearing*
 (see the top of this file), so a sync tool that reorders files in the project

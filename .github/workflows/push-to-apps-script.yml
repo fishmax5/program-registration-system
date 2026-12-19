@@ -1,0 +1,145 @@
+# Push this repo's code into the live Apps Script project after every merge to
+# main, so nobody has to press the GitHub-sync button in the editor.
+#
+# Before pushing it:
+#   1. runs the whole test suite (a red suite pushes nothing);
+#   2. pulls the live project into a scratch folder and compares
+#      (tools/apps_script_push_check.js). `clasp push` replaces the project
+#      wholesale, so a script file that exists ONLY in Apps Script would be
+#      deleted, and appsscript.json would be overwritten. Either one stops the
+#      run and lists what it found; a person re-runs it by hand with the
+#      matching box ticked once they have looked.
+#
+# What it does NOT do: run any menu item (🧱 Rebuild Layout still has to be
+# pressed when a change redraws tabs), or make a new web app version. A web app
+# deployment pinned to a version keeps serving its old code until someone
+# publishes a new version under Deploy ▸ Manage deployments.
+#
+# Needs one repository secret, CLASPRC_JSON: the whole text of ~/.clasprc.json
+# after `clasp login` as the account that owns the script (the same value the
+# Claude cloud hook in .claude/hooks/clasp_setup.sh reads). Without it the run
+# says so and skips; it does not fail.
+#
+# Only `push` to main and manual runs trigger this. Never add a pull_request
+# trigger: this job holds a Google sign-in.
+
+name: Push code to Apps Script
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '*.gs'
+      - 'appsscript.json'
+      - '.claspignore'
+      - 'tools/apps_script_push_check.js'
+      - '.github/workflows/push-to-apps-script.yml'
+  workflow_dispatch:
+    inputs:
+      allow_removals:
+        description: 'Also delete files that are only in Apps Script (not in this repo)'
+        type: boolean
+        default: false
+      allow_manifest_change:
+        description: "Replace appsscript.json in Apps Script with this repo's"
+        type: boolean
+        default: false
+
+# One push at a time, and never cancel one halfway: two merges in a row push
+# in order.
+concurrency:
+  group: apps-script-push
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Same project as .claude/hooks/clasp_setup.sh. A repository variable
+      # named APPS_SCRIPT_ID overrides it.
+      SCRIPT_ID: ${{ vars.APPS_SCRIPT_ID || '14P0qujMM2XD-wPhP2IaIWGpZSqyLX6XYu7nLNw4oI1s5d0_OOudpiwaL' }}
+      CLASP_VERSION: '3.4.1'
+    steps:
+      - name: Check the Google sign-in secret is set
+        id: secret
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ]; then
+            echo "::notice::CLASPRC_JSON secret is not set, so nothing was pushed. See the comment at the top of this workflow."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.secret.outputs.ready == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.secret.outputs.ready == 'true'
+        with:
+          node-version: '20'
+
+      - name: Run the tests
+        if: steps.secret.outputs.ready == 'true'
+        run: |
+          failed=""
+          for f in tests/*.test.js; do
+            node "$f" > /tmp/test.out 2>&1 || { failed="$failed $f"; tail -20 /tmp/test.out; }
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::Tests failed, so nothing was pushed:$failed"
+            exit 1
+          fi
+
+      - name: Install clasp and its sign-in
+        if: steps.secret.outputs.ready == 'true'
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          npm install -g "@google/clasp@${CLASP_VERSION}" > /dev/null
+          umask 077
+          printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
+          printf '{"scriptId":"%s","rootDir":"."}\n' "$SCRIPT_ID" > .clasp.json
+
+      - name: Pull the live project to compare
+        if: steps.secret.outputs.ready == 'true'
+        run: |
+          live="$RUNNER_TEMP/live-project"
+          mkdir -p "$live"
+          printf '{"scriptId":"%s","rootDir":".","scriptExtensions":[".gs"]}\n' "$SCRIPT_ID" > "$live/.clasp.json"
+          cd "$live" && clasp pull
+
+      - name: Compare with this repo
+        id: check
+        if: steps.secret.outputs.ready == 'true'
+        env:
+          ALLOW_REMOVALS: ${{ inputs.allow_removals }}
+          ALLOW_MANIFEST_CHANGE: ${{ inputs.allow_manifest_change }}
+        run: |
+          flags=""
+          if [ "$ALLOW_REMOVALS" = "true" ]; then flags="$flags --allow-removals"; fi
+          if [ "$ALLOW_MANIFEST_CHANGE" = "true" ]; then flags="$flags --allow-manifest-change"; fi
+          node tools/apps_script_push_check.js "$RUNNER_TEMP/live-project" . $flags | tee "$RUNNER_TEMP/check.txt"
+          status=${PIPESTATUS[0]}
+          { echo '```'; cat "$RUNNER_TEMP/check.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      - name: Push to Apps Script
+        if: steps.secret.outputs.ready == 'true' && steps.check.outputs.changed == 'true'
+        run: |
+          clasp push --force
+          {
+            echo ''
+            echo "Pushed ${GITHUB_SHA::7} to Apps Script."
+            echo 'If this change redraws tabs, press 🔧 Admin ▸ 🧱 Rebuild Layout in the sheet.'
+            echo 'If a web app deployment is pinned to a version, publish a new version for the door app and pages to pick this up.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Forget the sign-in
+        if: always()
+        run: rm -f ~/.clasprc.json .clasp.json
