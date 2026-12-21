@@ -11,6 +11,8 @@ on:
       - '**/print/*.svg'
       # A new redraw token (Rebuild Printed Schedules Now) redraws everything.
       - '**/print/print.json'
+      # A PDF added after a monthly calendar (Calendar Extra Pages).
+      - '**/print/extra-pages/*.pdf'
   workflow_dispatch:
 
 permissions:
@@ -31,7 +33,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q fonts-liberation
-          python3 -m pip install --quiet cairosvg==2.9.1
+          python3 -m pip install --quiet cairosvg==2.9.1 pypdf==6.4.0
 
       - name: Render
         run: |

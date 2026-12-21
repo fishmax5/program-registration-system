@@ -2656,7 +2656,24 @@ function printBuildScheduleFilesNow_(events, todayKey, settingsIn) {
     builtAt: new Date().toISOString(), today: todayKey, months: [], weeks: [],
     closures: [], held: [], checks: [], dropped: [], tight: [], links: {}, single,
     renderAll: String(settings.renderAll || ''),
-    backgrounds: Object.assign({}, settings.backgrounds || {})
+    backgrounds: Object.assign({}, settings.backgrounds || {}),
+    // Calendar Extra Pages (Max, Dec 21): PDF pages added after a monthly
+    // calendar's page in its PDF, by the calendar's SVG name. render_print.py
+    // appends them; the pictures are not touched.
+    extraPages: {}
+  };
+  const extraRows = (settings.extraPages || []).map(r => Object.assign({ matched: false }, r));
+  // pageSite: the site the page is drawn for; linkSite: the site a fixed-name copy is named for.
+  const addExtras = (name, monthKey, pageSite, layout, fixed, linkSite) => {
+    extraRows.forEach(r => {
+      if (r.error || !r.file || r.month !== monthKey) return;
+      if (r.layout && r.layout !== layout) return;
+      if (r.site && r.site !== pageSite && r.site !== (linkSite || pageSite)) return;
+      if (fixed && !r.links) return;
+      r.matched = true;
+      const list = manifest.extraPages[name] = manifest.extraPages[name] || [];
+      if (list.indexOf(r.file) < 0) list.push(r.file);
+    });
   };
   const weekEntry = monday => {
     let entry = manifest.weeks.filter(e => e.monday === monday)[0];
@@ -2671,6 +2688,8 @@ function printBuildScheduleFilesNow_(events, todayKey, settingsIn) {
     const k = JSON.stringify(entry);
     if (!seen[k]) { seen[k] = true; list.push(entry); }
   };
+  extraRows.filter(r => r.error).forEach(r => once(manifest.checks,
+    { day: r.month ? `${r.month}-01` : '', site: r.site || '', title: `Calendar Extra Pages row ${r.row}`, why: r.error }));
 
   sites.forEach(site => {
     const plan = planFor(site, 'monthly');
@@ -2695,6 +2714,7 @@ function printBuildScheduleFilesNow_(events, todayKey, settingsIn) {
         const overlayName = name.replace(/\.svg$/, '-overlay.svg');
         files.push({ name, content: built.svg, kind: 'monthly' });
         files.push({ name: overlayName, content: built.overlay, kind: 'overlay' });
+        addExtras(name, monthKey, site, layout, false);
         entry.sites[site][layout] = name;
         entry.sites[site][layout + 'Overlay'] = overlayName;
         built.notes.forEach(n => once(manifest.tight, { day: n.day, site, layout, why: n.why }));
@@ -2726,6 +2746,7 @@ function printBuildScheduleFilesNow_(events, todayKey, settingsIn) {
       const source = files.filter(f => f.name === entry.sites[site].full)[0];
       const name = `monthly-${slug}-${tag}.svg`;
       files.push({ name, content: source.content, kind: 'monthly' });
+      addExtras(name, monthKey, site, 'full', true);
       manifest.links[site][key] = { file: name, label: entry.label };
       // Single calendar mode: the other site's website links show the shared
       // calendar too, so a picture already on the website keeps working.
@@ -2733,6 +2754,7 @@ function printBuildScheduleFilesNow_(events, todayKey, settingsIn) {
         Object.keys(PRINT_SITE_INFO).filter(s => s !== site).forEach(o => {
           const alias = `monthly-${PRINT_SITE_INFO[o].slug}-${tag}.svg`;
           files.push({ name: alias, content: source.content, kind: 'monthly' });
+          addExtras(alias, monthKey, site, 'full', true, o);
           manifest.links[o] = manifest.links[o] || {};
           manifest.links[o][key] = { file: alias, label: `${entry.label} (shared with ${site})` };
         });
@@ -2758,6 +2780,12 @@ function printBuildScheduleFilesNow_(events, todayKey, settingsIn) {
       built.notes.forEach(n => once(manifest.tight, { day: n.day, site, layout: 'weekly', why: n.why }));
     });
   });
+
+  // An extra-pages row for a month on the page that matched no calendar
+  // (a site or layout that isn't built) is listed in the notes.
+  const builtMonths = months.map(([y, m]) => printDayKey_(y, m, 1).slice(0, 7));
+  extraRows.filter(r => !r.error && !r.matched && builtMonths.indexOf(r.month) >= 0).forEach(r => once(manifest.checks,
+    { day: `${r.month}-01`, site: r.site || '', title: `Calendar Extra Pages row ${r.row}`, why: 'matched no monthly calendar (check Site and Calendar)' }));
 
   // Links that never change for the weeks too (Max, Dec 15: "stable links for
   // downloading"): this week's and next week's flyer under fixed names, and each
@@ -3202,9 +3230,13 @@ function buildPrintScheduleFilesForPublish_(options) {
     const events = printReadCalendarEvents_(win.from, win.to, uids);
     const wording = readPrintWording_();
     const calendarNotes = readPrintCalendarNotes_();
+    const tm = printParseDay_(today);
+    const extra = resolvePrintExtraPages_(readPrintExtraPageRows_(), today.slice(0, 7),
+      printDayKey_(tm.m === 12 ? tm.y + 1 : tm.y, tm.m === 12 ? 1 : tm.m + 1, 1).slice(0, 7));
+    const extraPages = extra.rows.map(r => ({ row: r.row, month: r.month, site: r.site, layout: r.layout, links: r.links, file: r.file, error: r.error }));
     // After a calendar edit (99zzu), draw only if something printed moved:
-    // the same events, words, notes, settings and day draw the same files.
-    const fingerprint = printInputFingerprint_({ today, events, wording, calendarNotes, settings });
+    // the same events, words, notes, extra pages, settings and day draw the same files.
+    const fingerprint = printInputFingerprint_({ today, events, wording, calendarNotes, extraPages, settings });
     if (opts.afterChange && !opts.force && fingerprint &&
         fingerprint === props.getProperty(PRINT_SCHEDULES_INPUT_PROP_KEY)) {
       printRememberBuildInputs_(props, uids, '', startedAt);
@@ -3220,16 +3252,24 @@ function buildPrintScheduleFilesForPublish_(options) {
       props.setProperty(PRINT_SCHEDULES_RENDER_TOKEN_PROP_KEY, renderAll);
     }
     const built = printBuildScheduleFiles_(events, today, Object.assign({}, settings,
-      { wording, calendarNotes, renderAll }));
+      { wording, calendarNotes, renderAll, extraPages }));
     props.setProperty(PRINT_SCHEDULES_BUILT_PROP_KEY, String(Date.now()));
     printRememberBuildInputs_(props, uids, fingerprint, startedAt);
-    return built.files.map(file => ({
+    // The extra pages go first, so the PDFs that name them can find them.
+    return extra.files.map(f => ({
+      name: `${PRINT_SCHEDULES_FOLDER}/${f.file}`,
+      content: '',
+      contentB64: f.b64,
+      hashSource: f.file,
+      heartbeat: false,
+      verify: !!opts.redrawAll
+    })).concat(built.files.map(file => ({
       name: `${PRINT_SCHEDULES_FOLDER}/${file.name}`,
       content: file.content,
       hashSource: file.kind === 'manifest' ? publicPagesStableJson_(JSON.parse(file.content)) : file.content,
       heartbeat: false,
       verify: !!opts.redrawAll
-    }));
+    })));
   } catch (err) {
     log(`Printed schedules: not built this run (${String(err).slice(0, 160)}).`);
     return [];
@@ -3376,6 +3416,15 @@ function toggleSingleCalendarMode() {
 const PRINT_WORDING_SHEET = 'Printed Schedule Wording';
 const PRINT_NOTES_SHEET = 'Calendar Notes';
 const PRINT_NOTES_HEADERS = ['Month', 'Site', 'Where', 'Text', 'Notes'];
+// Calendar Extra Pages (Max, Dec 21: "I often need to attach another canva
+// design to the second page of the pdf for print ... let me choose which
+// elements it adds to (monthly only)"). One row per extra page (or set of
+// pages): the PDF is added after the calendar's page in that month's PDF.
+const PRINT_EXTRA_SHEET = 'Calendar Extra Pages';
+const PRINT_EXTRA_HEADERS = ['Month', 'Site', 'Calendar', 'PDF', 'Website links', 'Notes'];
+const PRINT_EXTRA_FOLDER = 'Calendar Extra Pages';
+const PRINT_EXTRA_DIR = 'extra-pages';
+const PRINT_EXTRA_MAX_BYTES = 15 * 1024 * 1024;
 const PRINT_WORDING_HEADERS = ['Type', 'Find', 'Show instead', 'Site', 'Date', 'Notes'];
 
 /** The wording sheet's rows, or [] when there is no sheet. Never throws. */
@@ -3479,6 +3528,131 @@ function setUpPrintCalendarNotesSheet() {
     '"biggest empty boxes", a date like Jan 6, or "Dec 28 to Dec 31". Text: the words (a line break starts a new line).\n\n' +
     'Notes stay through every rebuild. Use Rebuild Printed Schedules Now to see them sooner. A note that can\'t be placed is ' +
     'listed in the notes on the schedules page.',
+    ui.ButtonSet.OK);
+}
+
+/** A month cell ("2027-01", "Jan 2027", "January 2027" or a date) as yyyy-MM, or ''. */
+function printExtraMonth_(value) {
+  if (value instanceof Date) return Utilities.formatDate(value, TIMEZONE, 'yyyy-MM');
+  return printNoteMonth_(String(value || '').trim()) || '';
+}
+
+/** One sheet row as { row, month, site, layout, ref, links, error }. Pure. */
+function printExtraRow_(v, row) {
+  const out = { row, month: printExtraMonth_(v[0]), site: '', layout: '', ref: String(v[3] || '').trim(), links: true, error: '' };
+  const site = String(v[1] || '').trim();
+  const match = Object.keys(PRINT_SITE_INFO).filter(s => s.toLowerCase() === site.toLowerCase())[0];
+  if (site && !match) out.error = `Site "${site}" is not Ashbridge or Narberth`;
+  out.site = match || '';
+  const cal = String(v[2] || '').trim().toLowerCase();
+  if (/^(full|regular|monthly|month)$/.test(cal)) out.layout = 'full';
+  else if (/^compact/.test(cal)) out.layout = 'compact';
+  else if (cal && !/^(both|all)$/.test(cal)) out.error = out.error || `Calendar "${v[2]}" is not Full, Compact or blank`;
+  out.links = !/^(no|n|false|dated only|print only)$/i.test(String(v[4] || '').trim());
+  if (!out.month) out.error = out.error || `Month "${v[0]}" is not a month like 2027-01`;
+  return out;
+}
+
+/** The Calendar Extra Pages rows that have a PDF, or [] when there is no sheet. Never throws. */
+function readPrintExtraPageRows_() {
+  try {
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PRINT_EXTRA_SHEET);
+    if (!sheet || sheet.getLastRow() < 2) return [];
+    return sheet.getRange(2, 1, sheet.getLastRow() - 1, 5).getValues()
+      .map((v, i) => printExtraRow_(v, i + 2)).filter(r => r.ref);
+  } catch (e) {
+    console.warn('Calendar extra pages not read: ' + (e && e.message));
+    return [];
+  }
+}
+
+/** A Drive id out of a link or a bare id, or ''. */
+function printExtraDriveId_(ref) {
+  const m = String(ref).match(/\/d\/([A-Za-z0-9_-]{20,})/) || String(ref).match(/[?&]id=([A-Za-z0-9_-]{20,})/);
+  if (m) return m[1];
+  return /^[A-Za-z0-9_-]{25,}$/.test(String(ref).trim()) ? String(ref).trim() : '';
+}
+
+/**
+ * The rows for the months being built, each with its PDF read from Drive:
+ * { rows: [{ ...row, file | error }], files: [{ file, b64 }] }. A file is named
+ * by its own bytes (extra-pages/<digest>.pdf), so a PDF replaced in Drive is
+ * a new file and redraws the calendars it goes on. Never throws.
+ */
+function resolvePrintExtraPages_(rows, fromMonth, toMonth) {
+  const out = { rows: [], files: [] };
+  const done = {};
+  let folder = null;
+  (rows || []).forEach(r => {
+    if (!r.month || r.month < fromMonth || r.month > toMonth) return;
+    const row = Object.assign({}, r);
+    out.rows.push(row);
+    if (row.error) return;
+    try {
+      let file = null;
+      const id = printExtraDriveId_(row.ref);
+      if (id) file = DriveApp.getFileById(id);
+      else {
+        if (folder === null) folder = getOrCreateSystemFolder(PRINT_EXTRA_FOLDER) || false;
+        const it = folder ? folder.getFilesByName(row.ref) : null;
+        file = it && it.hasNext() ? it.next() : null;
+        if (!file) { row.error = `no PDF named "${row.ref}" in the ${PRINT_EXTRA_FOLDER} folder`; return; }
+      }
+      const blob = file.getBlob();
+      if (String(blob.getContentType()) !== 'application/pdf') { row.error = `"${file.getName()}" is not a PDF`; return; }
+      const bytes = blob.getBytes();
+      if (bytes.length > PRINT_EXTRA_MAX_BYTES) { row.error = `"${file.getName()}" is over 15 MB`; return; }
+      const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes)
+        .map(b => ((b + 256) % 256).toString(16).padStart(2, '0')).join('').slice(0, 16);
+      row.file = `${PRINT_EXTRA_DIR}/${digest}.pdf`;
+      if (!done[row.file]) { done[row.file] = true; out.files.push({ file: row.file, b64: Utilities.base64Encode(bytes) }); }
+    } catch (err) {
+      row.error = `the PDF could not be opened (${String(err && err.message || err).slice(0, 80)})`;
+    }
+  });
+  return out;
+}
+
+/**
+ * Admin ▸ Sign-In & Door ▸ Calendar Extra Pages… (Max, Dec 21): opens the sheet
+ * of PDFs to add after a monthly calendar in its PDF, making it (and the Drive
+ * folder they can live in) the first time.
+ */
+function setUpPrintExtraPagesSheet() {
+  if (!requireAuthorizedAdmin('Calendar Extra Pages')) return;
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ui = SpreadsheetApp.getUi();
+  let sheet = ss.getSheetByName(PRINT_EXTRA_SHEET);
+  if (!sheet) {
+    sheet = ss.insertSheet(PRINT_EXTRA_SHEET);
+    sheet.getRange(1, 1, 1, PRINT_EXTRA_HEADERS.length).setValues([PRINT_EXTRA_HEADERS]).setFontWeight('bold');
+    sheet.getRange(2, 1, 200, 1).setNumberFormat('@');
+    sheet.getRange(2, 1, 2, 6).setValues([
+      ['2027-01', 'Ashbridge', 'Full', '', 'Yes', 'Example: put a Drive link to a PDF (or its name in the Calendar Extra Pages folder) in PDF to use a row.'],
+      ['2027-01', '', '', '', 'No', 'Blank Site = both sites. Blank Calendar = Full and Compact. Website links No = only the dated PDF, not this-month/next-month.']
+    ]);
+    sheet.getRange(2, 2, 200, 1).setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList(Object.keys(PRINT_SITE_INFO), true).setAllowInvalid(true).build());
+    sheet.getRange(2, 3, 200, 1).setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList(['Full', 'Compact'], true).setAllowInvalid(true).build());
+    sheet.getRange(2, 5, 200, 1).setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList(['Yes', 'No'], true).setAllowInvalid(true).build());
+    sheet.setFrozenRows(1);
+    sheet.setColumnWidths(1, 3, 100);
+    sheet.setColumnWidth(4, 360);
+    sheet.setColumnWidth(5, 110);
+    sheet.setColumnWidth(6, 520);
+  }
+  let folderUrl = '';
+  try { const folder = getOrCreateSystemFolder(PRINT_EXTRA_FOLDER); folderUrl = folder ? folder.getUrl() : ''; } catch (e) { folderUrl = ''; }
+  ss.setActiveSheet(sheet);
+  ui.alert('Calendar extra pages',
+    'Each row adds a PDF (a Canva design downloaded as PDF) after a monthly calendar\'s page in its PDF. The pictures are not changed.\n\n' +
+    'Month: 2027-01. Site: Ashbridge, Narberth or blank for both. Calendar: Full, Compact or blank for both. ' +
+    'PDF: a Drive link to the file, or its name in the Calendar Extra Pages folder' + (folderUrl ? ` (${folderUrl})` : '') + '. ' +
+    'Website links: Yes also puts it on the this-month/next-month PDF; No keeps it to the dated PDF.\n\n' +
+    'Rows for other months wait for their month. Use Rebuild Printed Schedules Now to add a page right away. ' +
+    'A row that can\'t be used is listed in the notes on the schedules page.',
     ui.ButtonSet.OK);
 }
 
