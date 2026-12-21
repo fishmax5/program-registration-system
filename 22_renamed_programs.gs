@@ -109,7 +109,18 @@ function detectRenamedPrograms(registrySheet, groups, existingState, eventsByCal
     if (!formId || !byForm[formId]) return;
 
     // (c) Exactly one other title on that form.
-    const info = byForm[formId];
+    let info = byForm[formId];
+    // A BUNDLE FORM (99zzw) carries several programs' titles at once. The one
+    // that is no longer on the calendar is the one that was renamed — if there
+    // is exactly one — and only its rows move.
+    if (info.titles.size !== 1 && isFormBundleForm_(formId)) {
+      const gone = bundleFormRenameTitle_(info.titles,
+        title => isTitleStillLive(liveTitles, info.rows.filter(r =>
+          String(r[map['Clean_Title']] || '').trim() === title), map, title));
+      if (!gone) return;
+      info = { titles: new Set([gone]),
+        rows: info.rows.filter(r => String(r[map['Clean_Title']] || '').trim() === gone) };
+    }
     if (info.titles.size !== 1) return;
     const oldTitle = Array.from(info.titles)[0];
     if (normalizeNameKey(oldTitle) === normalizeNameKey(group.cleanTitle)) return;

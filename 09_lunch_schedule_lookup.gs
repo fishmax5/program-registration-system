@@ -324,7 +324,7 @@ function buildFormSessionContext(formId, formRows, map, sharedFormIds) {
   const offeredSessions = isLunchOnly
     ? liveSessions.filter(s => isLunchOfferedOn(s.date, s.location))
     : liveSessions;
-  return windowAssistanceContextSessions({
+  return applyFormBundleClubToContext_(windowAssistanceContextSessions({
     formId,
     sessions: offeredSessions,
     locations,
@@ -366,8 +366,11 @@ function buildFormSessionContext(formId, formRows, map, sharedFormIds) {
     // ordinary form alone).
     isLunchOnly,
     programTitle: titles.length === 1 ? titles[0] : '',
-    capacityHints: buildCapacityHintsFromRegistryRows(formRows, map)
-  });
+    capacityHints: buildCapacityHintsFromRegistryRows(formRows, map),
+    // A BUNDLE FORM WITH A CLUB (99zzw) offers to join THAT club — "all future
+    // Art Club meetings" — whatever programs are on it this month.
+    bundleClub: formBundleClubForForm_(formId)
+  }));
 }
 
 /**
