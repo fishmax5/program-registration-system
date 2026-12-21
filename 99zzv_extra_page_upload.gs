@@ -3,11 +3,15 @@
 // ============================================================================
 //
 // THE ASK. Max, Dec 21, after Calendar Extra Pages shipped (99zzs): "id like to
-// upload the file on the website rather than through the sheet", and then
-// "Build the PIN page". So the printed schedules page (the gallery 99zzs
-// publishes) links to a page on this web app, ?mode=extra-page, where a person
-// picks a PDF, the month, the site, Full or Compact, and whether the website's
-// this month / next month links get it too, and presses Upload.
+// upload the file on the website rather than through the sheet", then "Build
+// the PIN page", then, of that page: "just let me upload straight to the site
+// without taking me elsewhere". So each month card on the printed schedules
+// page (the gallery 99zzs publishes) has an "Add a page after this calendar"
+// box: pick the PDF, press Upload. The month and site come from the card;
+// Full and Compact and the website links are ticked by default. The box posts
+// to this web app's doPost; the staff PIN is typed once and kept on that
+// device. A card whose PDF has extra pages has "Remove the extra page".
+// (The first version was a separate ?mode=extra-page page; it is gone.)
 //
 // WHAT AN UPLOAD DOES. Nothing new: it does what a person would do by hand.
 //   1. The PDF goes into the Calendar Extra Pages Drive folder (82's anchor).
@@ -18,15 +22,16 @@
 //      picture; the render Action then redraws only the PDFs that changed.
 //   4. One line goes in the office's daily digest (88), because the PIN is
 //      shared and a page added to a public PDF should leave a trace.
-// The page also lists the pages already added for the months it offers, each
-// with Remove (two taps), which deletes that sheet row and rebuilds. The file
-// stays in Drive.
+// "Remove the extra page" (two taps) deletes that month's rows for that site,
+// and a both-sites row with them, and rebuilds. The files stay in Drive.
 //
-// WHY A PIN, AND WHY ONLY WITH ONE SET. This page writes to files the public
-// downloads. Every other page in DOOR_ROUTES writes freely when no PIN is set
-// ("anyone in the organization" deployments); this one refuses instead, since
-// an open upload onto a public PDF is the one thing that must not happen by
-// default. The PIN is the door's own (60), set from Door Pages (links & PIN).
+// WHY A PIN, AND WHY ONLY WITH ONE SET. The boxes sit on a public page and
+// write to files the public downloads. The door pages write freely when no
+// PIN is set ("anyone in the organization" deployments); this refuses
+// instead, since an open upload onto a public PDF must not happen by default.
+// The PIN is the door's own (60), set from Door Pages (links & PIN). After
+// EXTRA_PAGE_MAX_WRONG_PINS wrong PINs in an hour it stops answering for the
+// hour, since anyone can post to it.
 //
 // LIMITS. A PDF only (checked by its first bytes, not its name), at most
 // PRINT_EXTRA_MAX_BYTES (15 MB, the same cap the build reads with), for this
@@ -34,13 +39,10 @@
 // this month and next, so a later month's row waits for its month, as a row
 // typed on the sheet does.
 //
-// Behavior only. Its constants stand alone; DOOR_ROUTES (60) and the gallery
-// (99zzs) reach it through hoisted function declarations and read
-// EXTRA_PAGE_UPLOAD_MODES at call time.
+// Behavior only. Its constants stand alone; nothing reads it at load time.
+// doPost lives here because this is the only thing the web app takes a POST
+// for; a second POST use would need a dispatcher of its own.
 // ============================================================================
-
-/** The ?mode= spellings that open the upload page. The first is the one links carry. */
-const EXTRA_PAGE_UPLOAD_MODES = ['extra-page', 'extra-pages', 'final-page', 'back-page'];
 
 /** How many months after this one the page offers. */
 const EXTRA_PAGE_UPLOAD_MONTHS_AHEAD = 2;
@@ -77,21 +79,30 @@ function extraPageTodayKey_() {
   return Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
 }
 
-/** What the page is drawn with. Holds nothing private: no file names, no rows. */
-function extraPageUploadContext() {
-  let printOn = false;
-  try { printOn = !!printChangeFeatureOn_(); } catch (e) { printOn = false; }
-  return {
-    pinSet: isCheckInPinSet(),
-    printOn,
-    months: extraPageUploadMonths_(extraPageTodayKey_(), EXTRA_PAGE_UPLOAD_MONTHS_AHEAD),
-    sites: Object.keys(PRINT_SITE_INFO),
-    maxMb: Math.round(PRINT_EXTRA_MAX_BYTES / (1024 * 1024))
-  };
+/**
+ * Wrong PINs allowed per hour before the upload stops answering for the hour.
+ * The upload boxes post from a public page, so guessing a short PIN by script
+ * has to cost something.
+ */
+const EXTRA_PAGE_MAX_WRONG_PINS = 10;
+const EXTRA_PAGE_WRONG_PIN_CACHE_KEY = 'extraPageWrongPins';
+
+function extraPageWrongPins_(add) {
+  try {
+    const cache = CacheService.getScriptCache();
+    let n = Number(cache.get(EXTRA_PAGE_WRONG_PIN_CACHE_KEY) || 0);
+    if (add) { n += 1; cache.put(EXTRA_PAGE_WRONG_PIN_CACHE_KEY, String(n), 3600); }
+    return n;
+  } catch (e) {
+    return 0;
+  }
 }
 
 /** A refusal when this request may not change anything, else null. A PIN must be SET, not merely right. */
 function extraPagePinRefusal_(pin) {
+  if (extraPageWrongPins_(false) >= EXTRA_PAGE_MAX_WRONG_PINS) {
+    return { ok: false, message: 'Too many wrong PINs. Try again in an hour. Nothing was changed.' };
+  }
   if (!isCheckInPinSet()) {
     return {
       ok: false,
@@ -99,7 +110,10 @@ function extraPagePinRefusal_(pin) {
         'Door Pages (links & PIN)). Nothing was changed.'
     };
   }
-  if (!checkInPinAccepted(pin)) return { ok: false, needsPin: true, message: 'Wrong PIN. Nothing was changed.' };
+  if (!checkInPinAccepted(pin)) {
+    extraPageWrongPins_(true);
+    return { ok: false, needsPin: true, message: 'Wrong PIN. Nothing was changed.' };
+  }
   return null;
 }
 
@@ -220,66 +234,66 @@ function extraPageUpload(payload) {
 }
 
 /**
- * The pages already added for the months the page offers, after the PIN.
- * Payload: { pin }. Returns { ok, rows: [{ row, month, label, site, calendar, links, name, error }] }.
+ * Takes the extra pages off one month's calendar at one site, from the
+ * schedules page's "Remove the extra page" button. Payload: { pin, month, site }.
+ * A row with a blank Site is on both sites' calendars, so removing it from one
+ * card removes it from both, and the message says so. Files stay in Drive.
  */
-function extraPageList(payload) {
+function extraPageRemoveFor(payload) {
   const args = payload || {};
   const refusal = extraPagePinRefusal_(args.pin);
   if (refusal) return refusal;
-  const months = extraPageUploadMonths_(extraPageTodayKey_(), EXTRA_PAGE_UPLOAD_MONTHS_AHEAD);
-  const rows = readPrintExtraPageRows_().filter(r => months.some(m => m.key === r.month)).map(r => {
-    let name = r.ref;
-    const id = printExtraDriveId_(r.ref);
-    if (id) {
-      try { name = DriveApp.getFileById(id).getName(); } catch (e) { name = 'a PDF that could not be opened'; }
-    }
-    return {
-      row: r.row,
-      ref: r.ref,
-      month: r.month,
-      label: (months.filter(m => m.key === r.month)[0] || {}).label || r.month,
-      site: r.site || 'Both sites',
-      calendar: r.layout === 'full' ? 'Full' : r.layout === 'compact' ? 'Compact' : 'Full and Compact',
-      links: !!r.links,
-      name: String(name || ''),
-      error: r.error || ''
-    };
-  });
-  return { ok: true, rows };
-}
-
-/**
- * Takes one row off the sheet. Payload: { pin, row, month, name }. The row is
- * deleted only if it still holds that month and that PDF, since the sheet may
- * have changed since the list was drawn. The file stays in Drive.
- */
-function extraPageRemove(payload) {
-  const args = payload || {};
-  const refusal = extraPagePinRefusal_(args.pin);
-  if (refusal) return refusal;
-  const rowNum = Math.floor(Number(args.row));
+  const month = String(args.month || '').trim();
+  const site = String(args.site || '').trim();
+  if (!/^\d{4}-\d{2}$/.test(month)) return { ok: false, message: 'That month could not be read. Nothing was removed.' };
+  let removed = 0;
+  let both = 0;
   try {
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PRINT_EXTRA_SHEET);
-    if (!sheet || !(rowNum >= 2) || rowNum > sheet.getLastRow()) {
-      return { ok: false, message: 'That page is not on the sheet any more. Nothing was removed.' };
-    }
-    const now = printExtraRow_(sheet.getRange(rowNum, 1, 1, 5).getValues()[0], rowNum);
-    if (now.month !== String(args.month || '') || now.ref !== String(args.ref || '')) {
-      return { ok: false, message: 'The sheet changed since this list was drawn. Reload the page and try again. Nothing was removed.' };
-    }
-    sheet.deleteRow(rowNum);
+    const rows = readPrintExtraPageRows_().filter(r => r.month === month && (!r.site || r.site === site));
+    // Bottom up, so a deleted row does not move the ones still to go.
+    rows.sort((a, b) => b.row - a.row).forEach(r => {
+      sheet.deleteRow(r.row);
+      removed += 1;
+      if (!r.site) both += 1;
+    });
   } catch (err) {
-    log(`Calendar extra pages: row not removed (${String(err).slice(0, 160)}).`);
-    return { ok: false, message: 'The row could not be removed. Nothing was changed.' };
+    log(`Calendar extra pages: rows not removed (${String(err).slice(0, 160)}).`);
+    return { ok: false, message: 'The page could not be removed. Nothing was changed.' };
   }
+  if (!removed) return { ok: true, message: 'There was no extra page on the sheet for this calendar any more.' };
   const armed = queueExtraPageRebuild_();
   try {
-    spoolOfficeNote(EXTRA_PAGE_DIGEST_SECTION, `A final page was taken off the ${String(args.month)} calendar from the schedules page.`);
+    spoolOfficeNote(EXTRA_PAGE_DIGEST_SECTION, `${removed} final page(s) taken off the ${month} ${site} calendar from the schedules page.`);
   } catch (err) {
     log(`Calendar extra pages: digest line not filed (${err}).`);
   }
-  return { ok: true, message: `Removed. ${extraPageWhenLine_(String(args.month), armed)}` };
+  return {
+    ok: true,
+    message: `Removed${both ? ' (it was on both sites, so it is off both)' : ''}. ${extraPageWhenLine_(month, armed)}`
+  };
+}
+
+/**
+ * THE UPLOAD BOXES ON THE SCHEDULES PAGE post here (Max, Dec 21: "just let me
+ * upload straight to the site without taking me elsewhere"). The body is JSON
+ * sent as text/plain, which a browser posts from another site without asking
+ * first; the answer is JSON. Only two actions, each PIN-checked by the
+ * function it calls. Never throws.
+ */
+function doPost(e) {
+  let result;
+  try {
+    const body = JSON.parse(String((e && e.postData && e.postData.contents) || '{}'));
+    const action = String(body.action || '');
+    if (action === 'upload') result = extraPageUpload(body);
+    else if (action === 'remove') result = extraPageRemoveFor(body);
+    else result = { ok: false, message: 'Unknown request.' };
+  } catch (err) {
+    log(`Calendar extra pages: a post could not be read (${String(err).slice(0, 160)}).`);
+    result = { ok: false, message: 'The request could not be read. Nothing was changed.' };
+  }
+  return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
 }
 
 /**
@@ -317,184 +331,4 @@ function rebuildPrintSchedulesAfterExtraPageUpload() {
   } catch (err) {
     log(`Printed schedules after a final page was added failed (${String(err).slice(0, 160)}).`);
   }
-}
-
-/** The page. Everything from the workbook is set with textContent. */
-function buildExtraPageUploadHtml(context) {
-  const payload = JSON.stringify(JSON.stringify(context || {})).replace(/</g, '\\u003c');
-  return `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8">
-<style>
-  :root { --ink: #1c3d3b; --muted: #4b6461; --line: #d6d0c4; --green: #1c4a44; }
-  * { box-sizing: border-box; }
-  body { font-family: Arial, Helvetica, sans-serif; color: var(--ink); background: #f7f2e8;
-         margin: 0; padding: 16px; font-size: 16px; }
-  main { max-width: 560px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 20px;
-         box-shadow: 0 1px 3px rgba(0,0,0,.15); }
-  h1 { font-size: 22px; margin: 0 0 6px 0; }
-  h2 { font-size: 18px; margin: 24px 0 6px 0; }
-  p.hint { color: var(--muted); margin: 0 0 12px 0; line-height: 1.45; font-size: 15px; }
-  label { display: block; margin-top: 14px; font-weight: bold; font-size: 15px; }
-  input[type=text], input[type=password], select { width: 100%; padding: 12px; font-size: 16px; margin-top: 4px;
-         border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
-  input[type=file] { margin-top: 6px; font-size: 16px; width: 100%; }
-  label.check { font-weight: normal; display: flex; gap: 10px; align-items: flex-start; }
-  label.check input { width: 22px; height: 22px; margin: 0; flex: 0 0 auto; }
-  button { background: var(--green); color: #fff; border: 0; border-radius: 8px; padding: 14px 18px;
-           font-size: 17px; font-weight: bold; cursor: pointer; }
-  button.main { width: 100%; margin-top: 20px; }
-  button[disabled] { background: #9aa0a6; cursor: default; }
-  button.remove { background: #fff; color: #b3261e; border: 1px solid #b3261e; padding: 8px 12px; font-size: 15px; }
-  button.remove.sure { background: #b3261e; color: #fff; }
-  #status { margin-top: 14px; min-height: 20px; font-weight: bold; line-height: 1.5; }
-  .ok { color: #1e7b34; } .err { color: #b3261e; }
-  #pinwrap, #listwrap, #blocked { display: none; }
-  ul#list { list-style: none; padding: 0; margin: 0; }
-  ul#list li { border-top: 1px solid #eee; padding: 10px 0; display: flex; gap: 10px; align-items: center; }
-  ul#list li div { flex: 1; } ul#list .meta { color: var(--muted); font-size: 14px; }
-</style>
-</head>
-<body>
-<main>
-  <h1>Add a final page to a calendar</h1>
-  <p class="hint">The PDF you pick goes after the monthly calendar in its printable PDF, for example a Canva
-    design saved as a PDF. The calendar pictures are not changed.</p>
-  <p class="hint err" id="blocked"></p>
-
-  <div id="pinwrap">
-    <label for="pin">Staff PIN</label>
-    <input id="pin" type="password" inputmode="numeric" autocomplete="off">
-  </div>
-
-  <label for="month">Which month</label>
-  <select id="month"></select>
-
-  <label for="site">Which calendar</label>
-  <select id="site"></select>
-
-  <label for="layout">Which version</label>
-  <select id="layout">
-    <option value="">Full and Compact</option>
-    <option value="full">Full only</option>
-    <option value="compact">Compact only</option>
-  </select>
-
-  <label class="check"><input id="links" type="checkbox" checked>
-    <span>Also add it to the website's "this month" and "next month" PDF links. Leave this unticked to
-    add it only to the dated PDF you print.</span></label>
-
-  <label for="file">The PDF</label>
-  <input id="file" type="file" accept="application/pdf,.pdf">
-
-  <button class="main" id="go">Upload</button>
-  <div id="status"></div>
-
-  <div id="listwrap">
-    <h2>Pages already added</h2>
-    <ul id="list"></ul>
-  </div>
-</main>
-<script>
-(function () {
-  var CTX = JSON.parse(${payload});
-  var KEY = 'nhscExtraPagePin';
-  function el(id) { return document.getElementById(id); }
-  function say(text, cls) { var s = el('status'); s.textContent = text || ''; s.className = cls || ''; }
-  function opt(sel, value, text) { var o = document.createElement('option'); o.value = value; o.textContent = text; sel.appendChild(o); }
-  function pin() { return el('pin').value.trim(); }
-  function savePin() { try { localStorage.setItem(KEY, pin()); } catch (e) {} }
-
-  CTX.months.forEach(function (m) { opt(el('month'), m.key, m.label); });
-  opt(el('site'), '', 'Both sites');
-  CTX.sites.forEach(function (s) { opt(el('site'), s, s); });
-
-  if (!CTX.pinSet) {
-    var b = el('blocked');
-    b.style.display = 'block';
-    b.textContent = 'A staff PIN has to be set before pages can be added here (in the workbook: Admin, Sign-In & Door, Door Pages).';
-    el('go').disabled = true;
-    return;
-  }
-  el('pinwrap').style.display = 'block';
-  try { el('pin').value = localStorage.getItem(KEY) || ''; } catch (e) {}
-  if (!CTX.printOn) say('Printed schedules are not turned on yet, so a page added now waits until they are.', '');
-
-  function drawList(result) {
-    var list = el('list');
-    list.textContent = '';
-    if (!result || !result.ok) return;
-    el('listwrap').style.display = 'block';
-    if (!result.rows.length) {
-      var none = document.createElement('li');
-      none.textContent = 'None for these months yet.';
-      list.appendChild(none);
-      return;
-    }
-    result.rows.forEach(function (r) {
-      var li = document.createElement('li');
-      var text = document.createElement('div');
-      var top = document.createElement('div');
-      top.textContent = r.label + ': ' + r.name;
-      var meta = document.createElement('div');
-      meta.className = 'meta';
-      meta.textContent = r.site + ', ' + r.calendar + (r.links ? '' : ', print PDF only') + (r.error ? '. Not used: ' + r.error : '');
-      text.appendChild(top); text.appendChild(meta);
-      var rm = document.createElement('button');
-      rm.className = 'remove';
-      rm.textContent = 'Remove';
-      rm.addEventListener('click', function () {
-        if (!rm.classList.contains('sure')) { rm.classList.add('sure'); rm.textContent = 'Tap again to remove'; return; }
-        rm.disabled = true;
-        say('Removing\u2026', '');
-        google.script.run.withSuccessHandler(function (res) {
-          say(res.message, res.ok ? 'ok' : 'err');
-          loadList();
-        }).withFailureHandler(function () { rm.disabled = false; say('That did not go through. Try again.', 'err'); })
-          .extraPageRemove({ pin: pin(), row: r.row, month: r.month, ref: r.ref });
-      });
-      li.appendChild(text); li.appendChild(rm);
-      list.appendChild(li);
-    });
-  }
-  function loadList() {
-    if (!pin()) return;
-    google.script.run.withSuccessHandler(function (res) {
-      if (res && res.needsPin) { el('listwrap').style.display = 'none'; return; }
-      drawList(res);
-    }).extraPageList({ pin: pin() });
-  }
-  el('pin').addEventListener('change', function () { savePin(); loadList(); });
-  loadList();
-
-  el('go').addEventListener('click', function () {
-    var f = el('file').files && el('file').files[0];
-    if (!pin()) { say('Type the staff PIN first.', 'err'); return; }
-    if (!f) { say('Pick the PDF first.', 'err'); return; }
-    if (f.size > CTX.maxMb * 1024 * 1024) { say('That file is over ' + CTX.maxMb + ' MB. Export it smaller from Canva.', 'err'); return; }
-    el('go').disabled = true;
-    say('Uploading\u2026', '');
-    var reader = new FileReader();
-    reader.onload = function () {
-      var data = String(reader.result || '').replace(/^data:[^,]*,/, '');
-      google.script.run.withSuccessHandler(function (res) {
-        el('go').disabled = false;
-        say(res.message, res.ok ? 'ok' : 'err');
-        if (res.ok) { savePin(); el('file').value = ''; loadList(); }
-      }).withFailureHandler(function () {
-        el('go').disabled = false;
-        say('The upload did not go through. Check the connection and try again.', 'err');
-      }).extraPageUpload({
-        pin: pin(), month: el('month').value, site: el('site').value, layout: el('layout').value,
-        links: el('links').checked, fileName: f.name, data: data
-      });
-    };
-    reader.onerror = function () { el('go').disabled = false; say('The file could not be read. Pick it again.', 'err'); };
-    reader.readAsDataURL(f);
-  });
-})();
-</script>
-</body>
-</html>`;
 }

@@ -2664,7 +2664,7 @@ function printBuildScheduleFilesNow_(events, todayKey, settingsIn) {
     // calendar's page in its PDF, by the calendar's SVG name. render_print.py
     // appends them; the pictures are not touched.
     extraPages: {},
-    // The staff page that uploads one (99zzv), linked from the gallery.
+    // The web app the gallery's upload boxes post to (99zzv's doPost).
     uploadUrl: /^https:\/\/script\.google\.com\/[^\s"'<>]+$/.test(String(settings.uploadUrl || ''))
       ? String(settings.uploadUrl) : ''
   };
@@ -2963,16 +2963,28 @@ function printGalleryHtml_(manifest) {
       return n ? `${what} PDF has ${n} extra page${n === 1 ? '' : 's'}` : '';
     };
     const extras = [extra(s.full, 'The'), extra(s.compact, 'The compact')].filter(Boolean);
+    // Add a page after this calendar, right here (Max, Dec 21: "just let me
+    // upload straight to the site without taking me elsewhere"). The box posts
+    // to the web app (99zzv's doPost) with the staff PIN, kept on this device.
+    const addPage = manifest.uploadUrl && entry.month
+      ? `<details class="addpage" data-month="${e(entry.month)}" data-site="${e(site)}"><summary>Add a page after this calendar</summary>` +
+        '<p class="meta">A PDF (for example a Canva design) printed after the calendar. The picture does not change.</p>' +
+        '<label class="pinrow">Staff PIN <input type="password" inputmode="numeric" autocomplete="off" class="pin"></label>' +
+        '<input type="file" accept="application/pdf,.pdf" class="file">' +
+        '<label>Add it to <select class="layout"><option value="">the Full and Compact PDFs</option><option value="full">the Full PDF only</option><option value="compact">the Compact PDF only</option></select></label>' +
+        '<label class="tick"><input type="checkbox" class="links" checked> also on the website\'s this month / next month PDF</label>' +
+        '<button type="button" class="upload">Upload</button><p class="status" aria-live="polite"></p></details>'
+      : '';
+    const removePages = manifest.uploadUrl && entry.month && extras.length
+      ? `<button type="button" class="removepages" data-month="${e(entry.month)}" data-site="${e(site)}">Remove the extra page</button>`
+      : '';
     months.push(`<div class="month"><h4>${e(site)} · ${e(entry.label)}</h4><a href="${e(png(s.full))}" target="_blank" rel="noopener">${img(s.full, `${site} monthly calendar, ${entry.label}. The text version is linked below.`, 'wide')}</a>` +
       `<div class="btns">${btn(png(s.full), 'Picture (PNG)', `${label}.png`, 'main')}${btn(pdf(s.full), 'To print (PDF)', `${label}.pdf`)}` +
       `${btn(png(s.compact), 'Compact picture', `${label} compact.png`)}${btn(pdf(s.compact), 'Compact PDF', `${label} compact.pdf`)}</div>` +
-      (extras.length ? `<p class="meta">${e(extras.join('. '))}.</p>` : '') +
-      `${textLink(site, mi ? 'next-month' : 'this-month')}</div>`);
+      (extras.length ? `<p class="meta extras">${e(extras.join('. '))}. ${removePages}</p>` : '') +
+      `${addPage}${textLink(site, mi ? 'next-month' : 'this-month')}</div>`);
   }));
-  const upload = manifest.uploadUrl
-    ? `<p class="meta">Printing a calendar with another page after it (a Canva design saved as PDF)? <a href="${e(manifest.uploadUrl)}" target="_blank" rel="noopener">Add a final page</a> (staff PIN needed).</p>`
-    : '';
-  sections.push(`<section id="months"><h2>Monthly calendars</h2>${upload}<div class="row">${months.join('')}</div></section>`);
+  sections.push(`<section id="months"><h2>Monthly calendars</h2><div class="row">${months.join('')}</div></section>`);
 
   // 3. Links that never change: the same address always gives the newest file.
   nav.push('<a href="#links">Links that never change</a>');
@@ -3064,6 +3076,12 @@ table.links td .copy{margin:2px 6px 2px 0}
 details{margin-top:30px}summary{font-weight:bold;cursor:pointer;font-size:16px}
 details li{margin:6px 0;font-size:14px}details a{color:#1c4a44;font-weight:bold;margin-right:8px}details .btn{padding:3px 8px;font-size:13px}
 #notes{font-size:14px;background:#fff;border-radius:10px;padding:10px 14px;margin-top:14px}
+details.addpage{margin-top:12px;background:#f7f2e8;border-radius:10px;padding:10px 12px}details.addpage summary{font-size:15px}
+details.addpage label{display:block;margin:8px 0;font-size:14px}details.addpage .pinrow input{margin-left:6px;padding:6px;font-size:15px;width:110px}
+details.addpage select{font-size:14px;padding:4px;margin-left:4px}details.addpage .file{display:block;margin:8px 0;font-size:14px}
+details.addpage .upload,.removepages{background:#1c4a44;color:#fff;border:0;border-radius:10px;padding:9px 16px;font-weight:bold;font-size:15px;cursor:pointer;font-family:inherit}
+.removepages{background:#fff;color:#b3261e;border:1px solid #b3261e;padding:4px 10px;font-size:13px;margin-left:6px}
+details.addpage .status{font-size:14px;font-weight:bold;margin:8px 0 0}.status.err,.extras .err{color:#b3261e}.status.ok{color:#1e7b34}
 #notes:empty{display:none}#notes li{margin:2px 0}
 </style></head><body>
 <h1>New Horizons schedules to post and print</h1>
@@ -3125,6 +3143,62 @@ ${sections.join('\n')}
         if (!navigator.canShare({ files: files })) return fallback();
         return navigator.share({ files: files });
       }).catch(function (err) { if (!err || err.name !== 'AbortError') fallback(); });
+    });
+  });
+  // Add a page after a calendar (99zzv). The PIN stays on this device.
+  var UPLOAD = ${JSON.stringify(String(manifest.uploadUrl || '')).replace(/</g, '\\u003c')};
+  var PIN_KEY = 'nhscPrintStaffPin';
+  function savedPin() { try { return localStorage.getItem(PIN_KEY) || ''; } catch (e) { return ''; } }
+  function keepPin(p) { try { localStorage.setItem(PIN_KEY, p); } catch (e) {} }
+  function send(body) {
+    return fetch(UPLOAD, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json(); });
+  }
+  function askPin() {
+    var p = savedPin() || (window.prompt('Staff PIN') || '').trim();
+    return p;
+  }
+  document.querySelectorAll('details.addpage').forEach(function (d) {
+    var pin = d.querySelector('.pin'), file = d.querySelector('.file'), go = d.querySelector('.upload'), st = d.querySelector('.status');
+    if (savedPin()) d.querySelector('.pinrow').hidden = true;
+    function say(t, cls) { st.textContent = t || ''; st.className = 'status ' + (cls || ''); }
+    go.addEventListener('click', function () {
+      var p = savedPin() || pin.value.trim();
+      var f = file.files && file.files[0];
+      if (!p) { d.querySelector('.pinrow').hidden = false; say('Type the staff PIN first.', 'err'); return; }
+      if (!f) { say('Pick the PDF first.', 'err'); return; }
+      if (f.size > 15 * 1024 * 1024) { say('That file is over 15 MB. Export it smaller from Canva.', 'err'); return; }
+      go.disabled = true; say('Uploading…');
+      var reader = new FileReader();
+      reader.onload = function () {
+        send({ action: 'upload', pin: p, month: d.getAttribute('data-month'), site: d.getAttribute('data-site'),
+          layout: d.querySelector('.layout').value, links: d.querySelector('.links').checked,
+          fileName: f.name, data: String(reader.result || '').replace(/^data:[^,]*,/, '') })
+          .then(function (res) {
+            go.disabled = false;
+            if (res.needsPin) { try { localStorage.removeItem(PIN_KEY); } catch (e) {} d.querySelector('.pinrow').hidden = false; }
+            if (res.ok) { keepPin(p); file.value = ''; d.querySelector('.pinrow').hidden = true; }
+            say(res.message, res.ok ? 'ok' : 'err');
+          })
+          .catch(function () { go.disabled = false; say('The upload did not go through. Check the connection and try again.', 'err'); });
+      };
+      reader.onerror = function () { go.disabled = false; say('The file could not be read. Pick it again.', 'err'); };
+      reader.readAsDataURL(f);
+    });
+  });
+  document.querySelectorAll('button.removepages').forEach(function (b) {
+    b.addEventListener('click', function () {
+      if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Tap again to remove'; return; }
+      var p = askPin();
+      if (!p) return;
+      b.disabled = true; b.textContent = 'Removing…';
+      send({ action: 'remove', pin: p, month: b.getAttribute('data-month'), site: b.getAttribute('data-site') })
+        .then(function (res) {
+          if (res.ok) keepPin(p); else if (res.needsPin) { try { localStorage.removeItem(PIN_KEY); } catch (e) {} }
+          var m = document.createElement('span'); m.className = res.ok ? '' : 'err'; m.textContent = ' ' + res.message;
+          b.replaceWith(m);
+        })
+        .catch(function () { b.disabled = false; b.textContent = 'Remove the extra page'; });
     });
   });
   fetch('print.json', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (m) {
@@ -3268,7 +3342,7 @@ function buildPrintScheduleFilesForPublish_(options) {
       props.setProperty(PRINT_SCHEDULES_RENDER_TOKEN_PROP_KEY, renderAll);
     }
     let uploadUrl = '';
-    try { uploadUrl = checkInPageUrl({ mode: EXTRA_PAGE_UPLOAD_MODES[0] }); } catch (e) { uploadUrl = ''; }
+    try { uploadUrl = checkInPageUrl({}); } catch (e) { uploadUrl = ''; }
     const built = printBuildScheduleFiles_(events, today, Object.assign({}, settings,
       { wording, calendarNotes, renderAll, extraPages, uploadUrl }));
     props.setProperty(PRINT_SCHEDULES_BUILT_PROP_KEY, String(Date.now()));

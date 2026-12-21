@@ -1,21 +1,22 @@
 // ADD A FINAL PAGE FROM THE WEBSITE (99zzv, Max Dec 21: "id like to upload the
-// file on the website rather than through the sheet" / "Build the PIN page").
+// file on the website rather than through the sheet", then "just let me upload
+// straight to the site without taking me elsewhere").
 //
 // What has to hold:
-//   1. ROUTED: ?mode=extra-page (and its spellings) opens the upload page, and
-//      checkInPageUrl builds that link.
+//   1. POSTED: the schedules page's boxes post JSON to doPost, which answers
+//      JSON and knows only upload and remove; the old page is gone.
 //   2. PIN REQUIRED: with no PIN set nothing is changed, unlike the other
 //      door pages; a wrong PIN changes nothing.
 //   3. CHECKED: only the offered months, a known site, Full/Compact/both, a
 //      real PDF (by its bytes) under the size cap.
 //   4. WRITTEN: the PDF goes to the Calendar Extra Pages folder, a sheet row
 //      names it, one rebuild trigger is armed, the office digest gets a line.
-//   5. LISTED AND REMOVED: the list shows only the offered months; Remove
-//      deletes the row only if it still says what the list showed.
+//   5. REMOVED: a card's Remove takes that month's rows for that site and the
+//      both-sites rows, says when it took a both-sites row, and rebuilds.
 //   6. THE TRIGGER waits while a sync holds the workbook and otherwise
 //      publishes with printForce.
-//   7. THE GALLERY links the page and says which PDFs carry extra pages.
-//   8. THE PAGE writes workbook text with textContent and parses.
+//   7. THE GALLERY puts an upload box in each month card (month and site from
+//      the card), says which PDFs carry extra pages, and its script parses.
 const vm = require('vm');
 const assert = require('assert');
 const src = require('./helpers/source').readSource();
@@ -27,6 +28,7 @@ function check(name, fn) {
 }
 
 const props = {};
+const cache = {};
 let triggers = [];
 const nyDay = d => new Date(d.getTime() - 5 * 3600 * 1000).toISOString().slice(0, 10);
 const sandbox = {
@@ -54,7 +56,12 @@ const sandbox = {
     })
   },
   LockService: {}, FormApp: { ItemType: {} }, DriveApp: {}, MailApp: {}, CalendarApp: {},
-  DocumentApp: {}, UrlFetchApp: {}, Calendar: {}, CacheService: {},
+  DocumentApp: {}, UrlFetchApp: {}, Calendar: {},
+  CacheService: { getScriptCache: () => ({ get: k => (k in cache ? cache[k] : null), put: (k, v) => { cache[k] = v; } }) },
+  ContentService: {
+    MimeType: { JSON: 'JSON' },
+    createTextOutput: text => ({ text, mime: '', setMimeType(m) { this.mime = m; return this; } })
+  },
   ScriptApp: {
     getProjectTriggers: () => triggers.slice(),
     deleteTrigger: t => { triggers = triggers.filter(x => x !== t); },
@@ -109,23 +116,31 @@ P.printChangeFeatureOn_ = () => featureOn;
 P.readCheckInBaseUrl = () => 'https://script.google.com/macros/s/ABC/exec';
 
 const pdf = Buffer.from('%PDF-1.4\nhello').toString('base64');
-const reset = () => { Object.keys(props).forEach(k => delete props[k]); triggers = []; sheetRows = null; created.length = 0; notes.length = 0; pin = '4321'; };
+const reset = () => { Object.keys(props).forEach(k => delete props[k]); Object.keys(cache).forEach(k => delete cache[k]); triggers = []; sheetRows = null; created.length = 0; notes.length = 0; pin = '4321'; };
 const today = nyDay(new Date());
 const thisMonth = today.slice(0, 7);
 const months = P.extraPageUploadMonths_(today, K('EXTRA_PAGE_UPLOAD_MONTHS_AHEAD')).map(m => m.key);
 
 console.log('add a final page from the website');
 
-// 1. ROUTED ------------------------------------------------------------------
-check('?mode=extra-page and its spellings open the upload page; the link carries extra-page', () => {
+// 1. POSTED ------------------------------------------------------------------
+const post = body => {
+  const out = P.doPost({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } });
+  assert.strictEqual(out.mime, 'JSON');
+  return JSON.parse(out.text);
+};
+check('doPost: upload and remove go to their functions; anything else is refused; bad JSON is answered', () => {
   reset();
-  ['extra-page', 'Extra-Pages', 'final-page', 'back-page'].forEach(mode => {
-    const out = P.doGet({ parameter: { mode } });
-    assert.strictEqual(out.title, 'Add a Final Page', mode);
-    assert.ok(/Add a final page to a calendar/.test(out.html), mode);
-  });
-  assert.strictEqual(P.checkInPageUrl({ mode: 'extra-page' }), 'https://script.google.com/macros/s/ABC/exec?mode=extra-page');
-  assert.notStrictEqual(P.doGet({ parameter: { mode: 'volunteer' } }).title, 'Add a Final Page');
+  const up = post({ action: 'upload', pin: '4321', month: thisMonth, site: 'Ashbridge', data: pdf, fileName: 'a.pdf' });
+  assert.strictEqual(up.ok, true, up.message);
+  assert.strictEqual(created.length, 1);
+  assert.strictEqual(post({ action: 'list', pin: '4321' }).ok, false);
+  assert.strictEqual(post('{not json').ok, false);
+  assert.strictEqual(P.doPost(undefined).text.length > 0, true);
+});
+check('the separate ?mode=extra-page page is gone: that address opens the door app', () => {
+  assert.notStrictEqual(P.doGet({ parameter: { mode: 'extra-page' } }).title, 'Add a Final Page');
+  assert.strictEqual(typeof P.buildExtraPageUploadHtml, 'undefined');
 });
 check('months offered: this month and the next two, across a year end', () => {
   assert.deepStrictEqual(JSON.parse(JSON.stringify(P.extraPageUploadMonths_('2026-12-21', 2))),
@@ -138,10 +153,8 @@ check('no PIN set: nothing is uploaded, listed or removed, and the page says why
   const up = P.extraPageUpload({ pin: '', month: thisMonth, data: pdf, fileName: 'a.pdf' });
   assert.strictEqual(up.ok, false);
   assert.ok(/staff PIN has to be set/.test(up.message));
-  assert.strictEqual(P.extraPageList({}).ok, false);
-  assert.strictEqual(P.extraPageRemove({ row: 2 }).ok, false);
+  assert.strictEqual(P.extraPageRemoveFor({ month: thisMonth, site: 'Ashbridge' }).ok, false);
   assert.strictEqual(created.length, 0);
-  assert.strictEqual(P.extraPageUploadContext().pinSet, false);
 });
 check('wrong PIN: nothing changes', () => {
   reset();
@@ -150,6 +163,14 @@ check('wrong PIN: nothing changes', () => {
   assert.strictEqual(up.needsPin, true);
   assert.strictEqual(created.length, 0);
   assert.strictEqual(sheetRows, null);
+});
+check('ten wrong PINs in an hour: even the right PIN is turned away for the hour', () => {
+  reset();
+  for (let i = 0; i < 10; i++) P.extraPageUpload({ pin: 'nope', month: thisMonth, data: pdf, fileName: 'a.pdf' });
+  const r = P.extraPageUpload({ pin: '4321', month: thisMonth, data: pdf, fileName: 'a.pdf' });
+  assert.strictEqual(r.ok, false);
+  assert.ok(/Too many wrong PINs/.test(r.message));
+  assert.strictEqual(created.length, 0);
 });
 
 // 3. CHECKED -----------------------------------------------------------------
@@ -219,30 +240,24 @@ check('a later month waits for its month; printed schedules off says so', () => 
   assert.ok(/not turned on/.test(off.message));
 });
 
-// 5. LISTED AND REMOVED ------------------------------------------------------
-check('the list shows only the offered months, with names; Remove takes only the row it showed', () => {
+// 5. REMOVED -----------------------------------------------------------------
+check('Remove on a card takes that month\'s rows for that site and both-sites rows, nothing else', () => {
   reset();
   sheetRows = [
-    ['2020-01', 'Ashbridge', 'Full', 'https://drive.google.com/file/d/OLDxxxxxxxxxxxxxxxxxxxxxxx/view', 'Yes', ''],
-    [months[0], '', '', 'https://drive.google.com/file/d/NEWxxxxxxxxxxxxxxxxxxxxxxx/view', 'No', ''],
-    [months[1], 'Ashbridge', 'Full', 'Flyer.pdf', 'Yes', '']
+    [months[0], 'Ashbridge', 'Full', 'A.pdf', 'Yes', ''],
+    [months[0], 'Narberth', '', 'N.pdf', 'Yes', ''],
+    [months[0], '', '', 'Both.pdf', 'No', ''],
+    [months[1], 'Ashbridge', '', 'Next.pdf', 'Yes', '']
   ];
-  const list = P.extraPageList({ pin: '4321' });
-  assert.strictEqual(list.ok, true);
-  assert.strictEqual(JSON.stringify(list.rows.map(r => r.row)), '[3,4]');
-  assert.strictEqual(list.rows[0].name, 'name of NEWxx');
-  assert.strictEqual(list.rows[0].site, 'Both sites');
-  assert.strictEqual(list.rows[0].links, false);
-  assert.strictEqual(list.rows[1].name, 'Flyer.pdf');
-  // stale: the sheet moved under the list
-  const stale = P.extraPageRemove({ pin: '4321', row: 3, month: months[1], ref: 'Flyer.pdf' });
-  assert.strictEqual(stale.ok, false);
-  assert.strictEqual(sheetRows.length, 3);
-  const gone = P.extraPageRemove({ pin: '4321', row: 4, month: months[1], ref: 'Flyer.pdf' });
-  assert.strictEqual(gone.ok, true, gone.message);
-  assert.strictEqual(sheetRows.length, 2);
+  const r = P.extraPageRemoveFor({ pin: '4321', month: months[0], site: 'Ashbridge' });
+  assert.strictEqual(r.ok, true, r.message);
+  assert.ok(/both sites/.test(r.message));
+  assert.strictEqual(JSON.stringify(sheetRows.map(x => x[3])), JSON.stringify(['N.pdf', 'Next.pdf']));
   assert.strictEqual(triggers.length, 1);
-  assert.strictEqual(P.extraPageRemove({ pin: '4321', row: 9, month: months[1], ref: 'x' }).ok, false);
+  const again = P.extraPageRemoveFor({ pin: '4321', month: months[0], site: 'Ashbridge' });
+  assert.strictEqual(again.ok, true);
+  assert.ok(/no extra page/.test(again.message));
+  assert.strictEqual(P.extraPageRemoveFor({ pin: '4321', month: 'January', site: 'Ashbridge' }).ok, false);
 });
 
 // 6. THE TRIGGER -------------------------------------------------------------
@@ -281,38 +296,43 @@ check('the trigger waits while a sync holds the workbook, then publishes with pr
 });
 
 // 7. THE GALLERY -------------------------------------------------------------
-check('the gallery links the upload page and says which PDFs have extra pages', () => {
-  const manifest = {
-    weeks: [], links: {}, text: '', uploadUrl: 'https://script.google.com/macros/s/ABC/exec?mode=extra-page',
-    months: [{ label: 'January 2027', sites: { Ashbridge: { full: 'monthly-ashbridge-2027-01.svg', compact: 'monthly-ashbridge-2027-01-compact.svg' } } }],
-    extraPages: { 'monthly-ashbridge-2027-01.svg': ['extra-pages/abc.pdf'] }
-  };
-  const html = P.printGalleryHtml_(manifest);
-  assert.ok(html.includes('href="https://script.google.com/macros/s/ABC/exec?mode=extra-page"'));
-  assert.ok(/Add a final page<\/a> \(staff PIN needed\)/.test(html));
+const galleryManifest = {
+  weeks: [], links: {}, text: '', uploadUrl: 'https://script.google.com/macros/s/ABC/exec',
+  months: [{ month: '2027-01', label: 'January 2027', sites: { Ashbridge: { full: 'monthly-ashbridge-2027-01.svg', compact: 'monthly-ashbridge-2027-01-compact.svg' } } }],
+  extraPages: { 'monthly-ashbridge-2027-01.svg': ['extra-pages/abc.pdf'] }
+};
+check('each month card has an upload box for its own month and site, and Remove when it has a page', () => {
+  const html = P.printGalleryHtml_(galleryManifest);
+  assert.ok(html.includes('<details class="addpage" data-month="2027-01" data-site="Ashbridge">'));
+  assert.ok(/Add a page after this calendar/.test(html));
+  assert.ok(/class="links" checked/.test(html));
   assert.ok(html.includes('The PDF has 1 extra page.'));
+  assert.ok(html.includes('class="removepages" data-month="2027-01" data-site="Ashbridge"'));
   assert.ok(!html.includes('The compact PDF has'));
-  const none = P.printGalleryHtml_(Object.assign({}, manifest, { uploadUrl: '', extraPages: {} }));
-  assert.ok(!/Add a final page/.test(none));
-  assert.ok(!/extra page/.test(none));
+  assert.ok(html.includes('var UPLOAD = "https://script.google.com/macros/s/ABC/exec";'));
+  assert.ok(!/mode=extra-page/.test(html));
+  const none = P.printGalleryHtml_(Object.assign({}, galleryManifest, { uploadUrl: '', extraPages: {} }));
+  assert.ok(!/class="addpage"/.test(none));
+  assert.ok(!/removepages"/.test(none));
+  assert.ok(!/PDF has \d+ extra page/.test(none));
 });
-check('the manifest takes only a script.google.com upload link', () => {
+check('the gallery script parses, posts text/plain JSON, and keeps the PIN on the device', () => {
+  const html = P.printGalleryHtml_(galleryManifest);
+  const script = html.split('<script>').slice(-1)[0].split('</script>')[0];
+  assert.doesNotThrow(() => new vm.Script(script));
+  assert.ok(/'Content-Type': 'text\/plain;charset=utf-8'/.test(script));
+  assert.ok(/localStorage\.setItem\(PIN_KEY/.test(script));
+  assert.ok(!/innerHTML/.test(script));
+  const evil = P.printGalleryHtml_(Object.assign({}, galleryManifest, { uploadUrl: 'https://script.google.com/x</script><b>' }));
+  assert.ok(!evil.includes('</script><b>'));
+});
+check('the manifest takes only a script.google.com address', () => {
   const ev = [];
-  const good = P.printBuildScheduleFilesNow_(ev, '2026-12-21', { uploadUrl: 'https://script.google.com/macros/s/ABC/exec?mode=extra-page' });
+  const good = P.printBuildScheduleFilesNow_(ev, '2026-12-21', { uploadUrl: 'https://script.google.com/macros/s/ABC/exec' });
   const bad = P.printBuildScheduleFilesNow_(ev, '2026-12-21', { uploadUrl: 'javascript:alert(1)' });
   const m = r => JSON.parse(r.files.filter(f => f.kind === 'manifest')[0].content);
-  assert.strictEqual(m(good).uploadUrl, 'https://script.google.com/macros/s/ABC/exec?mode=extra-page');
+  assert.strictEqual(m(good).uploadUrl, 'https://script.google.com/macros/s/ABC/exec');
   assert.strictEqual(m(bad).uploadUrl, '');
-});
-
-// 8. THE PAGE ----------------------------------------------------------------
-check('the page parses, puts workbook text in with textContent, and escapes the context', () => {
-  const html = P.buildExtraPageUploadHtml({ pinSet: true, printOn: true, months: [{ key: '2027-01', label: '</script><b>x' }], sites: ['Ashbridge'], maxMb: 15 });
-  const script = html.split('<script>')[1].split('</script>')[0];
-  assert.doesNotThrow(() => new vm.Script(script));
-  assert.ok(!/innerHTML/.test(script));
-  assert.ok(!html.includes('</script><b>x'));
-  assert.ok(/extraPageUpload\(/.test(script) && /extraPageRemove\(/.test(script) && /extraPageList\(/.test(script));
 });
 
 if (failures) { console.log(`\n${failures} failing`); process.exit(1); }
