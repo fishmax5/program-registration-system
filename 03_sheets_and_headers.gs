@@ -132,6 +132,10 @@ const SHEET_NAMES = {
   // offered first on Quick Mark and the sign-in app every day they are open, and
   // a walk-in is recorded against that day. See 99zv_standing_events.gs.
   STANDING_EVENTS: 'Standing_Events',
+  // Programs that share ONE sign-up form per building per month — "every art
+  // program in January on one form". Staff-owned: one row per bundle, the
+  // title words that put a program in it. See 99zzw_form_bundles.gs.
+  FORM_BUNDLES: 'Form_Bundles',
   // The registration ledger's fold, written down nightly with the ledger row
   // it covers through, so a fold reads only the rows after it. A derived
   // cache: deleting it sends every reader back to the full fold and loses
@@ -800,7 +804,11 @@ defineLazyGlobal_('HEADERS', () => ({
   ],
   Club_Members: [
     'Club', 'Location', 'Name', 'Person_Type', 'Primary_Registrant',
-    'Phone', 'Email', 'Lunch', 'Joined_On', 'Active', 'Source', 'Staff_Notes', 'Club_Key'
+    'Phone', 'Email', 'Lunch', 'Joined_On', 'Active', 'Source', 'Staff_Notes', 'Club_Key',
+    // Which weekdays this member is booked on ("Mon, Wed"); blank = every day
+    // the club meets. Appended last so a tab already holding rows reads it
+    // blank. See parseClubMemberDays() (99zzw).
+    'Days'
   ],
   /**
    * Regular_Needs — one row per standing fact about a person, plus when it
@@ -1205,6 +1213,14 @@ defineLazyGlobal_('HEADERS', () => ({
   Standing_Events: [
     'Event', 'Location', 'Days_Open', 'Time_Note', 'Active', 'Notes'
   ],
+  // One row per BUNDLE (99zzw). Location blank = every building, each with its
+  // own form. Title_Contains: comma-separated words; a program whose title
+  // contains any of them (whole words, any case) joins. Active blank = on.
+  // Club_Name: blank = no club; "Art Club" = the bundle form offers to join it,
+  // and members are booked onto every bundled date on the Days they chose.
+  Form_Bundles: [
+    'Bundle', 'Location', 'Title_Contains', 'Club_Name', 'Active', 'Notes'
+  ],
   /** Weekly_Email_Opt_Outs — one row per ADDRESS, never per person (99zzf). */
   Weekly_Email_Opt_Outs: [
     'Email', 'Opted_Out_On', 'Source', 'Notes'
@@ -1312,7 +1328,7 @@ const PROGRAM_LEADERS_STAFF_COLUMNS = ['Leader_Name', 'Email', 'Program', 'Locat
  * the row (contact details, which club, when they joined) is refreshed from
  * the person's most recent registration.
  */
-const CLUB_MEMBERS_STAFF_COLUMNS = ['Lunch', 'Active', 'Staff_Notes'];
+const CLUB_MEMBERS_STAFF_COLUMNS = ['Lunch', 'Active', 'Staff_Notes', 'Days'];
 
 /** What a Club_Members row's Lunch cell can say. Mirrors the form's own yes/no, not the Hot/Cold a day resolves to. */
 const CLUB_LUNCH_OPTIONS = ['Yes - Lunch', 'No Lunch'];

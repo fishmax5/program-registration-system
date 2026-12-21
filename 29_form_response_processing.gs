@@ -208,7 +208,15 @@ function processAllDatesResponse(args) {
   // legitimately carry more than one, so enrollment follows the SESSION rather
   // than the form. Only reached when the respondent chose the club option.
   const clubsOnForm = {};
-  if (joiningClub) {
+  // A BUNDLE FORM'S CLUB (99zzw): joining it is joining the bundle's club — "Art
+  // Club" — not whichever programs happen to be on this month's form, and only
+  // the weekdays the person ticked are booked, now and every month after.
+  const bundleClub = joiningClub ? formBundleClubForForm_(formId) : null;
+  const bundleDays = bundleClub ? readFormBundleDaysAnswer_(formIndex, response, bundleClub) : null;
+  if (bundleClub) {
+    clubsOnForm[bundleClub.clubKey] = { clubKey: bundleClub.clubKey, title: bundleClub.clubName,
+      location: bundleClub.location || ((matchingEntries[0] && matchingEntries[0].location) || '') };
+  } else if (joiningClub) {
     matchingEntries.forEach(entry => {
       if (!entry.isClub || !entry.clubKey) return;
       if (!clubsOnForm[entry.clubKey]) {
@@ -242,7 +250,10 @@ function processAllDatesResponse(args) {
     // and it belongs to whoever collects it.
     const personMeals = person.personType === 'Attendee' ? meals : 0;
     const lunchType = personMeals > 0 ? 'Yes - Lunch' : 'No Lunch';
-    saveAllDatesRegistryEntry(formId, {
+    // A bundle-club member is booked onward by the club roster on their own
+    // days, so "every date on this form" must not ALSO follow them onto dates
+    // the form gains later on days they did not pick.
+    if (!bundleClub) saveAllDatesRegistryEntry(formId, {
       name: person.name, personType: person.personType, lunchType,
       primaryRegistrant: person.primaryRegistrant, adminNotes: person.baseNotes || '',
       formEditUrl: responseEditUrl, submittedAt: submittedAt.toISOString(), partyId, partySize,
@@ -274,11 +285,13 @@ function processAllDatesResponse(args) {
         phone: phone || '',
         email: email || '',
         lunchType,
+        days: bundleDays ? bundleDays.text : '',
         source: 'Registration form'
       });
     });
 
     matchingEntries.forEach(registryEntry => {
+      if (bundleDays && bundleDays.set && !bundleDays.set.has(clubSessionWeekday_(registryEntry.eventDate))) return;
       rows.push(buildRegistrantRow({
         registryEntry, name: person.name, personType: person.personType, lunchType,
         primaryRegistrant: person.primaryRegistrant, adminNotes: person.baseNotes || '', formEditUrl: responseEditUrl,

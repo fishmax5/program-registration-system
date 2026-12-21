@@ -463,7 +463,7 @@ function readProgramQuestionRow(row, map, reserved, index) {
  * the form covers (or is blank/"*" for every form), and whose Location matches
  * one the form covers (or is blank for all of them).
  */
-function questionsForFormContext(specs, context) {
+function questionsForFormContextFromTab_(specs, context) {
   const norm = v => String(v || '').trim().toLowerCase();
   // MATCHED ON THE WORN-DOWN KEY, not on the text. A row saying "Bookclub"
   // against a calendar saying "Book Club" is one program typed two ways, and
@@ -524,6 +524,17 @@ function questionsForFormContext(specs, context) {
     return true;
   });
 }
+/**
+ * The questions that belong on ONE form — the tab's rows that match it (see
+ * questionsForFormContextFromTab_ above), plus, on a bundle form with a club
+ * (99zzw), the club's own "which days?" question, last.
+ */
+function questionsForFormContext(specs, context) {
+  const fromTab = questionsForFormContextFromTab_(specs, context);
+  const builtIn = formBundleQuestionSpecs_(context);
+  return builtIn.length ? fromTab.concat(builtIn) : fromTab;
+}
+
 
 /**
  * The wording every matching "Form description" row contributes to ONE form,

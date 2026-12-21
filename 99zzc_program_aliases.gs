@@ -182,12 +182,14 @@ function isCancelledProgramTitle(title) {
 }
 
 /**
- * The title a program is FILED under at this building: the status word taken
- * off, then Also_Known_As applied. Pure apart from the memoized index, which
+ * The title a program is FILED under at this building: the status word and
+ * any "topic: …" ending taken off, then Also_Known_As applied. Pure apart from the memoized index, which
  * `index` overrides (tests, and callers holding one already).
  */
 function canonicalProgramTitle(title, location, index) {
-  const text = stripProgramStatusPrefix(title);
+  // The status word, then a "topic: …" ending (stripProgramTopicSuffix, `02`):
+  // neither is part of which program this is.
+  const text = stripProgramTopicSuffix(stripProgramStatusPrefix(title));
   if (!text) return text;
   const idx = index || programAliasIndex_();
   const target = idx.aliases[programAliasLookupKey_(text, location)];

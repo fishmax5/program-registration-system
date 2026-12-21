@@ -25,6 +25,12 @@ function processCalendarGroup(registrySheet, item, existingState) {
     return { formCreated: false, noForm: true, eventsAdded: newSessions.length };
   }
 
+  // A PROGRAM IN A FORM BUNDLE (99zzw) goes onto its month's shared form, and
+  // never down the path below: refreshFormForNewDates() would retitle the
+  // shared form to this one program and rewrite its dates from this group alone.
+  const bundle = formBundleForGroup_(group);
+  if (bundle) return processBundledCalendarGroup_(registrySheet, item, existingState, bundle);
+
   let existingFormId = existingState.groupFormMap[group.groupKey];
   if (!existingFormId && group.isFixed) {
     // A PROGRAM THAT HAS JUST BECOME A SERIES has no ::FIXED entry anywhere —

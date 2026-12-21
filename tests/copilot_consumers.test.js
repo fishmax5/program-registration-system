@@ -1,4 +1,4 @@
-// WHAT COPILOT KNOWS ABOUT EACH PERSON (99zzw).
+// WHAT COPILOT KNOWS ABOUT EACH PERSON (99zzx).
 //
 // Pinned here:
 //
@@ -149,7 +149,7 @@ check('message names the people without a Card ID',
 // --- NOTHING ELSE MOVES ------------------------------------------------------
 // The file's only sheet writes are on its own tab: no other SHEET_NAMES key and
 // no Member_Roll writer appears in it.
-const file = fs.readFileSync(path.join(__dirname, '..', '99zzw_copilot_consumers.gs'), 'utf8');
+const file = fs.readFileSync(path.join(__dirname, '..', '99zzx_copilot_consumers.gs'), 'utf8');
 check('never writes Member_Roll', /writeMemberRollTab|applyMemberNameCorrection/.test(file), false);
 check('reads only the roll and its own tab',
   (file.match(/SHEET_NAMES\.[A-Z_]+/g) || []).filter((v, i, a) => a.indexOf(v) === i).sort(),
