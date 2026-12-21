@@ -2236,6 +2236,17 @@ don't evaporate. `Confirmed_Member` is a plain checkbox — tick it once you've
 personally verified someone as a real member, independent of how many times
 the recomputed history shows them attending.
 
+**What CoPilot knows about each person.** Rosters & Sharing ▸ 📥 **Load a
+CoPilot Export (Excel)…** reads CoPilot's Consumer Listing and puts one row per
+person on the **CoPilot_Consumers** tab, with the Member_Roll name each one
+matched and how (name, email or phone). In CoPilot, run Reports ▸ Consumers ▸
+Consumer Listing with Excel as the output and the fields you want ticked (Card
+ID among them), then choose that file in the dialog. Each load replaces the tab
+and changes nothing else: Member_Roll is never touched. The tab holds
+demographics and household income, so it starts hidden; anyone who can edit the
+workbook can unhide it. Two people on the roll with the same name, phone or email
+are left unmatched rather than guessed at.
+
 **Program_Settings** — one row per program per location, holding everything
 standing that is true of it: **how it runs**, and **what it sends**.
 

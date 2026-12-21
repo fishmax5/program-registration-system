@@ -47,6 +47,11 @@ const SHEET_NAMES = {
   // The member merge's receipt (99zzt): one row per merge, per undo and per
   // "not the same person". A back-room tab (99zp) — the dialog reads it out.
   MEMBER_MERGES: 'Member_Merges',
+  // WHAT COPILOT KNOWS ABOUT EACH PERSON (99zzw): one row per consumer from the
+  // county database's Consumer Listing export, with the Member_Roll name each
+  // one matched. Demographics and household income live here and nowhere else
+  // in the workbook, so the tab is created hidden. Rewritten whole by each load.
+  COPILOT_CONSUMERS: 'CoPilot_Consumers',
   // EVERYTHING STANDING THAT IS TRUE OF A PROGRAM, on one row.
   //
   // This was two tabs — Program_Options ("the big room, and about twelve
@@ -774,6 +779,20 @@ defineLazyGlobal_('HEADERS', () => ({
    * Club_Key is the machine key (computeClubKey()) — hidden, and the thing
    * that keeps a Regular club's roster attached across a new form every month.
    */
+  /**
+   * CoPilot_Consumers — one row per person in the last CoPilot Consumer Listing
+   * export loaded (99zzw). The first five columns are the answer to "who is
+   * this on our roll"; the rest are CoPilot's own fields, kept as CoPilot wrote
+   * them (Household_Income especially: its spellings are a decade of staff
+   * habits and are sorted into groups later, not guessed at on the way in).
+   */
+  CoPilot_Consumers: [
+    'Last_Name', 'First_Name', 'Aka_Name', 'Roll_Name', 'Roll_Match',
+    'Card_ID', 'Client_ID', 'Is_Active', 'Member', 'Deceased', 'Deceased_Date',
+    'Last_Service', 'Date_Registered', 'Birthdate', 'Gender_Identity', 'Race', 'Ethnicity',
+    'Marital_Status', 'Lives_Alone', 'Veteran', 'Household_Size', 'Household_Income',
+    'In_Poverty', 'Address', 'City', 'State', 'Zip_Code', 'Phone', 'Email', 'Loaded_On'
+  ],
   /**
    * Member_Merges — the member merge's receipt (99zzt). One row per merge staff
    * confirmed, and one per pair they said are NOT the same person, so the
