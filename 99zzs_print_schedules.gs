@@ -2660,7 +2660,10 @@ function printBuildScheduleFilesNow_(events, todayKey, settingsIn) {
     // Calendar Extra Pages (Max, Dec 21): PDF pages added after a monthly
     // calendar's page in its PDF, by the calendar's SVG name. render_print.py
     // appends them; the pictures are not touched.
-    extraPages: {}
+    extraPages: {},
+    // The staff page that uploads one (99zzv), linked from the gallery.
+    uploadUrl: /^https:\/\/script\.google\.com\/[^\s"'<>]+$/.test(String(settings.uploadUrl || ''))
+      ? String(settings.uploadUrl) : ''
   };
   const extraRows = (settings.extraPages || []).map(r => Object.assign({ matched: false }, r));
   // pageSite: the site the page is drawn for; linkSite: the site a fixed-name copy is named for.
@@ -2951,12 +2954,22 @@ function printGalleryHtml_(manifest) {
   manifest.months.forEach((entry, mi) => Object.keys(entry.sites).forEach(site => {
     const s = entry.sites[site];
     const label = `NHSC ${site} ${entry.label} calendar`;
+    // Which PDFs carry a final page (Calendar Extra Pages), so an upload can be seen to have landed.
+    const extra = (svg, what) => {
+      const n = ((manifest.extraPages || {})[svg] || []).length;
+      return n ? `${what} PDF has ${n} extra page${n === 1 ? '' : 's'}` : '';
+    };
+    const extras = [extra(s.full, 'The'), extra(s.compact, 'The compact')].filter(Boolean);
     months.push(`<div class="month"><h4>${e(site)} · ${e(entry.label)}</h4><a href="${e(png(s.full))}" target="_blank" rel="noopener">${img(s.full, `${site} monthly calendar, ${entry.label}. The text version is linked below.`, 'wide')}</a>` +
       `<div class="btns">${btn(png(s.full), 'Picture (PNG)', `${label}.png`, 'main')}${btn(pdf(s.full), 'To print (PDF)', `${label}.pdf`)}` +
       `${btn(png(s.compact), 'Compact picture', `${label} compact.png`)}${btn(pdf(s.compact), 'Compact PDF', `${label} compact.pdf`)}</div>` +
+      (extras.length ? `<p class="meta">${e(extras.join('. '))}.</p>` : '') +
       `${textLink(site, mi ? 'next-month' : 'this-month')}</div>`);
   }));
-  sections.push(`<section id="months"><h2>Monthly calendars</h2><div class="row">${months.join('')}</div></section>`);
+  const upload = manifest.uploadUrl
+    ? `<p class="meta">Printing a calendar with another page after it (a Canva design saved as PDF)? <a href="${e(manifest.uploadUrl)}" target="_blank" rel="noopener">Add a final page</a> (staff PIN needed).</p>`
+    : '';
+  sections.push(`<section id="months"><h2>Monthly calendars</h2>${upload}<div class="row">${months.join('')}</div></section>`);
 
   // 3. Links that never change: the same address always gives the newest file.
   nav.push('<a href="#links">Links that never change</a>');
@@ -3251,8 +3264,10 @@ function buildPrintScheduleFilesForPublish_(options) {
       renderAll = String(Date.now());
       props.setProperty(PRINT_SCHEDULES_RENDER_TOKEN_PROP_KEY, renderAll);
     }
+    let uploadUrl = '';
+    try { uploadUrl = checkInPageUrl({ mode: EXTRA_PAGE_UPLOAD_MODES[0] }); } catch (e) { uploadUrl = ''; }
     const built = printBuildScheduleFiles_(events, today, Object.assign({}, settings,
-      { wording, calendarNotes, renderAll, extraPages }));
+      { wording, calendarNotes, renderAll, extraPages, uploadUrl }));
     props.setProperty(PRINT_SCHEDULES_BUILT_PROP_KEY, String(Date.now()));
     printRememberBuildInputs_(props, uids, fingerprint, startedAt);
     // The extra pages go first, so the PDFs that name them can find them.
@@ -3622,12 +3637,34 @@ function setUpPrintExtraPagesSheet() {
   if (!requireAuthorizedAdmin('Calendar Extra Pages')) return;
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const ui = SpreadsheetApp.getUi();
+  const sheet = ensurePrintExtraPagesSheet_(true);
+  let folderUrl = '';
+  try { const folder = getOrCreateSystemFolder(PRINT_EXTRA_FOLDER); folderUrl = folder ? folder.getUrl() : ''; } catch (e) { folderUrl = ''; }
+  ss.setActiveSheet(sheet);
+  ui.alert('Calendar extra pages',
+    'Each row adds a PDF (a Canva design downloaded as PDF) after a monthly calendar\'s page in its PDF. The pictures are not changed.\n\n' +
+    'Month: 2027-01. Site: Ashbridge, Narberth or blank for both. Calendar: Full, Compact or blank for both. ' +
+    'PDF: a Drive link to the file, or its name in the Calendar Extra Pages folder' + (folderUrl ? ` (${folderUrl})` : '') + '. ' +
+    'Website links: Yes also puts it on the this-month/next-month PDF; No keeps it to the dated PDF.\n\n' +
+    'Rows for other months wait for their month. Use Rebuild Printed Schedules Now to add a page right away. ' +
+    'A row that can\'t be used is listed in the notes on the schedules page. ' +
+    'The schedules page also has an "Add a final page" link that uploads a PDF and adds its row here.',
+    ui.ButtonSet.OK);
+}
+
+/**
+ * The Calendar Extra Pages sheet, made the first time it is needed (from the
+ * menu, or by the upload page in 99zzv). `examples` adds the two example rows,
+ * which have no PDF and so are off. Returns the sheet.
+ */
+function ensurePrintExtraPagesSheet_(examples) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sheet = ss.getSheetByName(PRINT_EXTRA_SHEET);
   if (!sheet) {
     sheet = ss.insertSheet(PRINT_EXTRA_SHEET);
     sheet.getRange(1, 1, 1, PRINT_EXTRA_HEADERS.length).setValues([PRINT_EXTRA_HEADERS]).setFontWeight('bold');
     sheet.getRange(2, 1, 200, 1).setNumberFormat('@');
-    sheet.getRange(2, 1, 2, 6).setValues([
+    if (examples) sheet.getRange(2, 1, 2, 6).setValues([
       ['2027-01', 'Ashbridge', 'Full', '', 'Yes', 'Example: put a Drive link to a PDF (or its name in the Calendar Extra Pages folder) in PDF to use a row.'],
       ['2027-01', '', '', '', 'No', 'Blank Site = both sites. Blank Calendar = Full and Compact. Website links No = only the dated PDF, not this-month/next-month.']
     ]);
@@ -3643,17 +3680,7 @@ function setUpPrintExtraPagesSheet() {
     sheet.setColumnWidth(5, 110);
     sheet.setColumnWidth(6, 520);
   }
-  let folderUrl = '';
-  try { const folder = getOrCreateSystemFolder(PRINT_EXTRA_FOLDER); folderUrl = folder ? folder.getUrl() : ''; } catch (e) { folderUrl = ''; }
-  ss.setActiveSheet(sheet);
-  ui.alert('Calendar extra pages',
-    'Each row adds a PDF (a Canva design downloaded as PDF) after a monthly calendar\'s page in its PDF. The pictures are not changed.\n\n' +
-    'Month: 2027-01. Site: Ashbridge, Narberth or blank for both. Calendar: Full, Compact or blank for both. ' +
-    'PDF: a Drive link to the file, or its name in the Calendar Extra Pages folder' + (folderUrl ? ` (${folderUrl})` : '') + '. ' +
-    'Website links: Yes also puts it on the this-month/next-month PDF; No keeps it to the dated PDF.\n\n' +
-    'Rows for other months wait for their month. Use Rebuild Printed Schedules Now to add a page right away. ' +
-    'A row that can\'t be used is listed in the notes on the schedules page.',
-    ui.ButtonSet.OK);
+  return sheet;
 }
 
 /**
