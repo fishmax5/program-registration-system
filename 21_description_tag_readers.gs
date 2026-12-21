@@ -578,6 +578,11 @@ function syncCalendarsInternal(options) {
       // the title writes do not come back as calendar-change news. Never throws.
       if (!summary.outOfTime) applySeriesWeekLabels();
 
+      // FORM BUNDLES (99zzw), on the slice that finished the window, after the
+      // render: dates already on the sheet join their month's shared form, and
+      // every bundle form whose dates changed is redrawn. Never throws.
+      if (!summary.outOfTime) applyFormBundles(registrySheet);
+
       if (!summary.outOfTime) {
         SpreadsheetApp.getActiveSpreadsheet().toast(
           `Calendar sync complete ✅ (${describeImportSummary(summary)})`, 'Calendar & Form Manager', 5);
@@ -970,6 +975,19 @@ function collectCalendarWork(groups, existingState, renamedGroupKeys) {
     // series — so without this, the months it is spread across would never be
     // brought onto the one form it now books through.
     const needsSeriesAdoption = groupedProgramNeedsAdoption(existingState, group);
+
+    // A BUNDLED PROGRAM (99zzw) only ever has new dates to add. Its form is
+    // the month's bundle form, not one of its own, so there is no form to
+    // retitle, adopt onto, or restore here — applyFormBundles() looks after the
+    // dates it already has.
+    if (formBundleForGroup_(group)) {
+      if (newSessions.length === 0) {
+        log(`Up to date: ${describeGroup(group)} — in a form bundle, no new dates.`);
+        return;
+      }
+      work.push({ group, configInfo: { footerNote: buildFooterNoteForLocations(group.locations) }, newSessions });
+      return;
+    }
 
     if (newSessions.length === 0 && !needsUnblocking && !wasRenamed && !needsAssistanceAdoption &&
       !needsSeriesAdoption) {

@@ -48,7 +48,7 @@ function indexClubMemberRows(rows) {
   const map = getIndexMap(HEADERS.Club_Members);
   const index = {};
   rows.forEach(row => {
-    const clubKey = String(row[map['Club_Key']] || '').trim();
+    const clubKey = clubMemberRowKey_(row, map);
     if (!clubKey) return;
     index[clubMemberKey(clubKey, row[map['Name']], row[map['Person_Type']])] = row;
   });
@@ -107,6 +107,8 @@ function upsertClubMembers(entries) {
         // The staff Lunch preference is theirs, but a re-join is a fresh
         // statement of it — take the one they just gave us.
         if (entry.lunchType) existing[map['Lunch']] = entry.lunchType;
+        // The days are a fresh statement too, on a re-join (99zzw).
+        if (entry.days && map['Days'] !== undefined) existing[map['Days']] = entry.days;
         result.reactivated++;
         noteForAdmin('Club members who re-joined',
           `${name} was marked inactive on "${entry.club || clubKey}" but has just been put back on it ` +
@@ -143,6 +145,7 @@ function upsertClubMembers(entries) {
     row[map['Active']] = true;
     row[map['Source']] = entry.source || 'Registration form';
     row[map['Club_Key']] = clubKey;
+    if (map['Days'] !== undefined) row[map['Days']] = entry.days || '';
     rows.push(row);
     index[key] = row;
     result.added++;
@@ -254,6 +257,13 @@ function applyClubRosterCatchup(registryIndex, protectedKeys, existingRowIndex, 
     if (!key) return;
     if (!sessionsByClub[key]) sessionsByClub[key] = [];
     sessionsByClub[key].push(entry);
+    // AND UNDER ITS BUNDLE'S CLUB (99zzw): an Art Club member is booked onto
+    // every art program, whatever each one is called this month.
+    const bundleKey = formBundleClubKeyForSession_(entry.cleanTitle, entry.location);
+    if (bundleKey && bundleKey !== key) {
+      if (!sessionsByClub[bundleKey]) sessionsByClub[bundleKey] = [];
+      sessionsByClub[bundleKey].push(entry);
+    }
   });
   if (Object.keys(sessionsByClub).length === 0) return 0;
 
@@ -261,9 +271,11 @@ function applyClubRosterCatchup(registryIndex, protectedKeys, existingRowIndex, 
   let booked = 0;
 
   members.forEach(member => {
-    const clubKey = String(member[map['Club_Key']] || '').trim();
+    const clubKey = clubMemberRowKey_(member, map);
     const sessions = sessionsByClub[clubKey];
     if (!sessions) return;
+    // THE DAYS THEY ASKED FOR (99zzw). Blank = every day the club meets.
+    const days = parseClubMemberDays(map['Days'] === undefined ? '' : member[map['Days']]);
 
     const name = String(member[map['Name']] || '').trim();
     const personType = String(member[map['Person_Type']] || 'Attendee').trim();
@@ -276,6 +288,7 @@ function applyClubRosterCatchup(registryIndex, protectedKeys, existingRowIndex, 
 
     sessions.forEach(registryEntry => {
       if (formatDateKey(registryEntry.eventDate) < todayKey) return;
+      if (days && !days.has(clubSessionWeekday_(registryEntry.eventDate))) return;
       const rowKey = `${registryEntry.eventId}|${normalizeNameKey(name)}|${personType}`;
       if (existingRowIndex.has(rowKey)) return; // already has a row for this session — never overwritten
 
@@ -382,7 +395,9 @@ function cancelUpcomingClubRegistrations(args) {
     const status = String(row[map['Program_Status']] || '').trim();
     if (status === 'Cancelled' || status === 'Superseded') return false;
     const rowKey = computeClubKey(row[map['Event']], row[map['Location']], isSharedClub);
-    return rowKey === clubKey;
+    // A bundle club's bookings are on its programs' rows (99zzw).
+    return rowKey === clubKey ||
+      formBundleClubKeyForSession_(row[map['Event']], row[map['Location']]) === clubKey;
   });
 
   // Counted for the question only. The rows that are CHANGED are read again
@@ -464,6 +479,9 @@ function refreshClubMemberLabels(sessionRows) {
   const map = getIndexMap(HEADERS.Club_Members);
   const clubs = collectKnownClubs(sessionRows);
   rows.forEach(row => {
+    // A row typed by hand has no hidden key; give it the one its Club and
+    // Location make, so it is written down and matched like any other (99zzw).
+    if (!String(row[map['Club_Key']] || '').trim()) row[map['Club_Key']] = clubMemberRowKey_(row, map);
     const club = clubs[String(row[map['Club_Key']] || '').trim()];
     if (!club) return;
     row[map['Club']] = club.title;
