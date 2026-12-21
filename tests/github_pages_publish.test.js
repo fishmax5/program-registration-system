@@ -461,5 +461,23 @@ ok('...checks each file, leaves one GitHub holds as built, and puts back one tha
   && names(puts()).every(n => n !== 'print/a.svg'));
 sandbox.buildPrintScheduleFilesForPublish_ = realPrint;
 
+// ---------------------------------------------------------------------------
+// 11. A FILE THAT IS NOT TEXT (Calendar Extra Pages, Max, Dec 21): a PDF comes
+//     already base64-encoded and is pushed as those bytes, not re-encoded as
+//     text; Rebuild Now compares GitHub's copy with the same bytes.
+// ---------------------------------------------------------------------------
+reset();
+configure();
+const pdfB64 = Buffer.from([0x25, 0x50, 0x44, 0x46, 0xff, 0x00, 0x80]).toString('base64');
+sandbox.buildPrintScheduleFilesForPublish_ = o => [{ name: 'print/extra-pages/abcd.pdf', content: '', contentB64: pdfB64,
+  hashSource: 'extra-pages/abcd.pdf', heartbeat: false, verify: !!o.redrawAll }];
+sandbox.publishPublicPagesToGitHub_(snap, {});
+ok('extra page: pushed as its own bytes', repoFiles['print/extra-pages/abcd.pdf'] && repoFiles['print/extra-pages/abcd.pdf'].b64 === pdfB64);
+requests.length = 0;
+const check = sandbox.publishPublicPagesToGitHub_(snap, { printForce: true, printRedrawAll: true });
+ok('...and Rebuild Now finds it on GitHub as built', JSON.stringify(Array.from(check.checked)) === JSON.stringify(['print/extra-pages/abcd.pdf'])
+  && names(puts()).every(n => n !== 'print/extra-pages/abcd.pdf'));
+sandbox.buildPrintScheduleFilesForPublish_ = realPrint;
+
 console.log(fail ? `\n${fail} failed` : '\nAll GitHub Pages publisher checks passed');
 if (fail) process.exit(1);

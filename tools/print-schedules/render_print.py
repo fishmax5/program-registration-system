@@ -15,6 +15,11 @@ Then, for each zip listed in DIR/print.json ("zips": [{name, files: [[png,
 name inside]]}]), writes the zip once every picture in it exists (each week's
 phone slides as one download, Max, Dec 15). Stored, not compressed: PNGs are.
 
+A monthly calendar listed under "extraPages" in DIR/print.json (Calendar
+Extra Pages, Max, Dec 21) gets those PDFs' pages added after its own page in
+NAME.pdf. Only plain names inside DIR's extra-pages/ folder are used. That
+needs pypdf (pip); without it the PDF is the calendar alone, as before.
+
 Needs cairosvg (pip) and the Liberation fonts (apt fonts-liberation), which
 are metric-compatible with Arial — the widths 99zzs lays text out with. The
 fonts in fonts/ next to this script (Archivo Black, the face of Max's Canva
@@ -34,6 +39,11 @@ import zipfile
 
 import cairosvg
 import cairosvg.surface
+
+try:
+    import pypdf
+except ImportError:  # the extra pages are left off; the calendars still draw
+    pypdf = None
 
 # Lay text out with the font's true advance widths. Cairo's default rounds them
 # to whole pixels at small sizes, which makes lines a few percent wider than the
@@ -138,6 +148,41 @@ def folder_files(folder, exts=None):
             if os.path.isfile(os.path.join(folder, n)) and (not exts or n.lower().endswith(exts))]
 
 
+EXTRA_NAME = re.compile(r'^extra-pages/[A-Za-z0-9_-]+\.pdf$')
+
+
+def extra_pages_for(folder, names):
+    """The extra-page PDFs for one calendar that exist in FOLDER/extra-pages/; plain names only."""
+    if not names or not isinstance(names, list) or pypdf is None:
+        return []
+    found = []
+    for n in names:
+        if not isinstance(n, str) or not EXTRA_NAME.match(n):
+            print(f'extra page skipped (not a plain name): {n!r}')
+            continue
+        path = os.path.join(folder, *n.split('/'))
+        if os.path.isfile(path):
+            found.append(path)
+        else:
+            print(f'extra page not found yet: {n}')
+    return found
+
+
+def append_pages(out, pages):
+    """Every page of each PDF in PAGES, added after OUT's own page(s). A PDF that won't open is skipped."""
+    writer = pypdf.PdfWriter()
+    writer.append(out)
+    for p in pages:
+        try:
+            writer.append(p)
+        except Exception as err:  # noqa: BLE001 - one bad file must not stop the rest
+            print(f'extra page skipped ({os.path.basename(p)}: {err})')
+    tmp = out + '.tmp'
+    with open(tmp, 'wb') as f:
+        writer.write(f)
+    os.replace(tmp, out)
+
+
 FONTS = digest_files(folder_files(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts'), ('.ttf', '.otf')))
 STAMPS = 'render-stamps.json'
 
@@ -158,9 +203,14 @@ def main(dirs):
         # redraws every picture even when no SVG changed.
         try:
             with open(os.path.join(folder, 'print.json'), encoding='utf-8') as f:
-                redraw = str(json.load(f).get('renderAll') or '')
+                manifest = json.load(f)
+            redraw = str(manifest.get('renderAll') or '')
+            extras = manifest.get('extraPages') or {}
+            if not isinstance(extras, dict):
+                extras = {}
         except (OSError, ValueError, AttributeError):
             redraw = ''
+            extras = {}
         for name in sorted(os.listdir(folder)):
             if not name.endswith('.svg'):
                 continue
@@ -169,10 +219,14 @@ def main(dirs):
             # Overlays carry no background, so new art doesn't redraw them.
             extra = '' if name.endswith('-overlay.svg') else art
             key = hashlib.sha256((digest_files([src]) + extra + FONTS + (('redraw:' + redraw) if redraw else '')).encode()).hexdigest()
+            pages = extra_pages_for(folder, extras.get(name))
             for ext in ('.png', '.pdf'):
                 out = base + ext
-                if old.get(name + ext) == key and os.path.exists(out):
-                    new[name + ext] = key
+                # The PDF's own key also covers its extra pages, so adding,
+                # changing or removing one redraws that PDF (and not the picture).
+                k = key if ext == '.png' else (hashlib.sha256((key + '|extra:' + digest_files(pages)).encode()).hexdigest() if pages else key)
+                if old.get(name + ext) == k and os.path.exists(out):
+                    new[name + ext] = k
                     continue
                 if ext == '.png':
                     scale = 1 if SOCIAL.match(name) else 2
@@ -180,7 +234,9 @@ def main(dirs):
                 else:
                     # 96 px per inch, so a 1056x816 SVG is an 11x8.5 in page.
                     cairosvg.surface.PDFSurface.convert(url=src, write_to=out, dpi=96, url_fetcher=fetch)
-                new[name + ext] = key
+                    if pages:
+                        append_pages(out, pages)
+                new[name + ext] = k
                 made += 1
         z, zstamps = make_zips(folder, old)
         made += z

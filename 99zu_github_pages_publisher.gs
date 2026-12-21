@@ -295,8 +295,9 @@ function publicPagesGetRemote_(settings, token, name) {
  *
  * Returns { ok, sha, unchanged } or { ok: false, error }.
  */
-function publicPagesPutFile_(settings, token, name, content, knownSha) {
-  const encoded = Utilities.base64Encode(content, Utilities.Charset.UTF_8);
+function publicPagesPutFile_(settings, token, name, content, knownSha, contentB64) {
+  // contentB64: a file that is not text (a PDF for the printed calendars, 99zzs), already encoded.
+  const encoded = contentB64 || Utilities.base64Encode(content, Utilities.Charset.UTF_8);
   let sha = knownSha || '';
   for (let attempt = 0; attempt < 2; attempt++) {
     const body = { message: PUBLIC_PAGES_COMMIT_MESSAGE, content: encoded, branch: settings.branch };
@@ -365,13 +366,13 @@ function publishPublicPagesToGitHub_(snapshot, options) {
         if (current && !beating && !opts.force && file.verify) {
           const remote = publicPagesGetRemote_(settings, token, file.name);
           if (!remote.error && remote.found &&
-              remote.contentB64 === Utilities.base64Encode(file.content, Utilities.Charset.UTF_8)) {
+              remote.contentB64 === (file.contentB64 || Utilities.base64Encode(file.content, Utilities.Charset.UTF_8))) {
             result.checked.push(file.name);
             return;
           }
         }
 
-        const put = publicPagesPutFile_(settings, token, file.name, file.content, entry && entry.sha);
+        const put = publicPagesPutFile_(settings, token, file.name, file.content, entry && entry.sha, file.contentB64);
         if (!put.ok) {
           result.failed.push({ name: file.name, error: put.error });
           log(`Public pages: ${file.name} was not pushed (${put.error}).`);

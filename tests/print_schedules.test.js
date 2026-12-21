@@ -825,4 +825,55 @@ check('tags: never split; short form, then smaller text, then the next line', ()
   } finally { sandbox.printReadCalendarEvents_ = read; delete props[SETTINGS_KEY]; }
 });
 
+// 14. CALENDAR EXTRA PAGES (Max, Dec 21): a PDF added after a monthly
+//     calendar's page, on the sites, layouts and links a row chooses.
+check('extra pages: rows, which calendars get them, and the notes', () => {
+  const row = (v, n) => P.printExtraRow_(v, n || 2);
+  const r1 = row(['2027-01', 'ashbridge', 'Full', 'x', '']);
+  assert.ok(r1.month === '2027-01' && r1.site === 'Ashbridge' && r1.layout === 'full' && r1.links === true && !r1.error);
+  const r2 = row(['Jan 2027', '', 'compact', 'x', 'No']);
+  assert.ok(r2.month === '2027-01' && r2.site === '' && r2.layout === 'compact' && r2.links === false && !r2.error);
+  assert.ok(/Site/.test(row(['2027-01', 'Wynnewood', '', 'x', '']).error));
+  assert.ok(/Calendar/.test(row(['2027-01', '', 'Weekly', 'x', '']).error));
+  assert.ok(/Month/.test(row(['soon', '', '', 'x', '']).error));
+  assert.strictEqual(P.printExtraDriveId_('https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/view?usp=sharing'), '1AbCdEfGhIjKlMnOpQrStUvWxYz012345');
+  assert.strictEqual(P.printExtraDriveId_('Appeal flyer.pdf'), '');
+
+  const build = extraPages => P.printBuildScheduleFiles_([], '2026-12-21', { extraPages });
+  const manifestOf = built => JSON.parse(built.files.find(f => f.name === 'print.json').content);
+  // Both sites, every calendar of January, and its website links.
+  let m = manifestOf(build([{ row: 2, month: '2027-01', site: '', layout: '', links: true, file: 'extra-pages/aaaa.pdf' }]));
+  assert.deepStrictEqual(Object.keys(m.extraPages).sort(), [
+    'monthly-ashbridge-2027-01-compact.svg', 'monthly-ashbridge-2027-01.svg', 'monthly-ashbridge-next-month.svg',
+    'monthly-narberth-2027-01-compact.svg', 'monthly-narberth-2027-01.svg', 'monthly-narberth-next-month.svg'].sort());
+  assert.deepStrictEqual(m.extraPages['monthly-ashbridge-2027-01.svg'], ['extra-pages/aaaa.pdf']);
+  assert.ok(!Object.keys(m.extraPages).some(n => /overlay|2026-12|this-month/.test(n)), 'not on overlays or December');
+  // One site, Full only, the dated PDF only; two rows add two files in sheet order.
+  m = manifestOf(build([
+    { row: 2, month: '2027-01', site: 'Ashbridge', layout: 'full', links: false, file: 'extra-pages/aaaa.pdf' },
+    { row: 3, month: '2027-01', site: 'Ashbridge', layout: 'full', links: false, file: 'extra-pages/bbbb.pdf' }]));
+  assert.deepStrictEqual(m.extraPages, { 'monthly-ashbridge-2027-01.svg': ['extra-pages/aaaa.pdf', 'extra-pages/bbbb.pdf'] });
+  // A row that couldn't be read, and one that matches nothing built, go in the notes.
+  m = manifestOf(build([
+    { row: 4, month: '2027-01', site: 'Ashbridge', layout: '', links: true, error: 'no PDF named "x" in the Calendar Extra Pages folder' },
+    { row: 5, month: '2026-12', site: 'Ashbridge', layout: 'full', links: false, file: 'extra-pages/cccc.pdf' }]));
+  assert.ok(m.checks.some(c => /row 4/.test(c.title) && /no PDF named/.test(c.why)));
+  assert.ok(!m.checks.some(c => /row 5/.test(c.title)), 'a matched row is not a note');
+  assert.deepStrictEqual(Object.keys(m.extraPages), ['monthly-ashbridge-2026-12.svg']);
+  // Single calendar mode: the other site's website links follow the shared calendar.
+  const single = JSON.parse(P.printBuildScheduleFiles_([], '2026-12-21', { singleCalendar: 'Ashbridge',
+    extraPages: [{ row: 2, month: '2027-01', site: 'Narberth', layout: '', links: true, file: 'extra-pages/dddd.pdf' }] })
+    .files.find(f => f.name === 'print.json').content);
+  assert.deepStrictEqual(Object.keys(single.extraPages), ['monthly-narberth-next-month.svg']);
+  // Rows for months not being built are never read from Drive.
+  const resolved = P.resolvePrintExtraPages_([{ row: 2, month: '2027-03', site: '', layout: '', links: true, ref: 'x' }], '2026-12', '2027-01');
+  assert.strictEqual(JSON.stringify(resolved), JSON.stringify({ rows: [], files: [] }));
+  // The picture Action appends them (pypdf) and redraws a PDF when its pages change.
+  const fs = require('fs'), path = require('path');
+  const py = fs.readFileSync(path.join(__dirname, '../tools/print-schedules/render_print.py'), 'utf8');
+  const yml = fs.readFileSync(path.join(__dirname, '../tools/print-schedules/render-print.yml'), 'utf8');
+  assert.ok(/extraPages/.test(py) && /append_pages/.test(py) && /'\|extra:'/.test(py));
+  assert.ok(/pypdf==/.test(yml) && /print\/extra-pages\/\*\.pdf/.test(yml));
+});
+
 if (failures) { console.log(`${failures} failing`); process.exit(1); }
