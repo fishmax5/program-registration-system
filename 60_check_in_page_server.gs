@@ -232,17 +232,6 @@ defineLazyGlobal_('DOOR_ROUTES', () => [
     })
   },
   {
-    id: 'extra-page',
-    mode: 'extra-page',
-    title: 'Add a Final Page',
-    // ADD A FINAL PAGE TO A PRINTED CALENDAR (99zzv), linked from the printed
-    // schedules page. Staff only: unlike every other page below, it refuses
-    // to change anything when no PIN is set, because what it writes goes into
-    // PDFs the public downloads. No ?location=.
-    match: params => EXTRA_PAGE_UPLOAD_MODES.indexOf(doorRequestedMode_(params)) !== -1,
-    build: () => buildExtraPageUploadHtml(extraPageUploadContext())
-  },
-  {
     id: 'volunteer',
     mode: 'volunteer',
     title: 'Volunteer Hours',
