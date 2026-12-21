@@ -282,9 +282,9 @@ function firstWeeklyEmailWeek_(todayKey) {
   return isoWeekdayOfDateKey_(todayKey) <= 3 ? monday : shiftDateKey_(monday, 7);
 }
 
-/** True for "CANCELLED DUE TO ILLNESS: X" and its kin (see 99zzc). */
+/** True for "CANCELLED DUE TO ILLNESS: X", "Canceled X", "X [Canceled]" and their kin (see 99zzc). */
 function isCancelledSessionTitle_(title) {
-  return /^\s*cancel{1,2}ed\b[^:]{0,60}:/i.test(String(title || ''));
+  return isCancelledProgramTitle(title);
 }
 
 /** "10:00 AM" / "2:15 PM - 3:00 PM" → minutes after midnight, for sorting. */

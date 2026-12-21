@@ -692,6 +692,9 @@ function printOffsitePlace_(location) {
 /** 'cancelled' | 'tentative' | 'normal', and the title without the marker. */
 function printClassifyTitle_(raw) {
   const s = String(raw || '').trim();
+  // The sync's own reading first (99zzc), so print and sign-up agree on every
+  // shape: "Canceled X", "X [Canceled]", "X - CANCELLED", "CANCELLED…: X".
+  if (isCancelledProgramTitle(s)) return { kind: 'cancelled', rest: stripProgramStatusPrefix(s) };
   if (PRINT_CANCEL_PREFIX.test(s)) return { kind: 'cancelled', rest: s.replace(PRINT_CANCEL_PREFIX, '') };
   if (/\bcancel+(?:ed|ation)\b/i.test(s)) return { kind: 'cancelled', rest: s.replace(PRINT_CANCEL_WORD, ' ').trim() };
   if (s.charAt(0) === '*') return { kind: 'tentative', rest: s.slice(1).trim() };

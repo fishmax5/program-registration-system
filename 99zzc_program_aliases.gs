@@ -29,9 +29,13 @@
 // sites (rosters, Program_Leaders, notifications, waiting list, roster pages,
 // the month dashboard, the doctor) follows at once.
 //
-// A STATUS WORD BEFORE A COLON is not part of the program's name either:
-// "CANCELLED…: X" and "CANCELED - illness: X" file as X with nobody typing an
-// alias. Only with a colon, and only when something is left after it.
+// A STATUS WORD is not part of the program's name either: "CANCELLED…: X",
+// "CANCELED - illness: X", "Canceled X", "X [Canceled]" and "X - CANCELLED"
+// all file as X with nobody typing an alias — either spelling, any case. Only
+// when something is left after it. (Dec 2026: "Canceled Guided Meditation (Z)
+// zoom", typed with no colon, became a program of its own with a Sign up
+// button on the public schedule. The printed schedules (`99zzs`) already read
+// it as cancelled; now everything else does too.)
 //
 // WHAT THIS DOES NOT TOUCH. Event_ID is still md5(calendar | title | date)
 // (`07`): changing what a session's title means to the Event_ID would re-key
@@ -63,6 +67,12 @@
 
 /** "CANCELLED DUE TO ILLNESS: X", "Canceled - weather: X", "CANCELLED:X" → X. */
 const PROGRAM_STATUS_PREFIX_REGEX = /^\s*cancel{1,2}ed\b[^:]{0,60}:\s*/i;
+/** "Canceled X", "CANCELLED - X" → X (tried only when the colon form did not match). */
+const PROGRAM_STATUS_WORD_PREFIX_REGEX = /^\s*cancel{1,2}ed\b[\s:;,!.\-–—]*/i;
+/** "X [Canceled]", "X [CANCELLED - snow]" → X, wherever the tag sits. */
+const PROGRAM_STATUS_TAG_REGEX = /\s*\[\s*cancel{1,2}ed\b[^\]]{0,60}\]\s*/gi;
+/** "X - CANCELLED", "X (Canceled)" → X. */
+const PROGRAM_STATUS_SUFFIX_REGEX = /[\s:;,\-–—(]+cancel{1,2}ed[\s!.)]*$/i;
 
 /** What separates two titles in one Also_Known_As cell. */
 const PROGRAM_ALIAS_SEPARATOR_REGEX = /\s*[,;\n]\s*/;
@@ -150,11 +160,25 @@ function programAliasIndex_() {
   return index;
 }
 
-/** "CANCELLED DUE TO ILLNESS:T'ai Chi 1" → "T'ai Chi 1". Anything else unchanged. */
+/**
+ * "CANCELLED DUE TO ILLNESS:T'ai Chi 1", "Canceled T'ai Chi 1",
+ * "T'ai Chi 1 [Canceled]" and "T'ai Chi 1 - CANCELLED" → "T'ai Chi 1".
+ * Anything else unchanged, and so is a title that is nothing BUT the word.
+ */
 function stripProgramStatusPrefix(title) {
   const text = String(title === null || title === undefined ? '' : title).trim();
-  const stripped = text.replace(PROGRAM_STATUS_PREFIX_REGEX, '').trim();
+  let stripped = text.replace(PROGRAM_STATUS_TAG_REGEX, ' ').replace(/\s+/g, ' ').trim();
+  stripped = PROGRAM_STATUS_PREFIX_REGEX.test(stripped)
+    ? stripped.replace(PROGRAM_STATUS_PREFIX_REGEX, '')
+    : stripped.replace(PROGRAM_STATUS_WORD_PREFIX_REGEX, '');
+  stripped = stripped.replace(PROGRAM_STATUS_SUFFIX_REGEX, '').trim();
   return stripped || text;
+}
+
+/** True when a title carries a cancellation word in any of the shapes above. */
+function isCancelledProgramTitle(title) {
+  const text = String(title === null || title === undefined ? '' : title).trim();
+  return !!text && stripProgramStatusPrefix(text) !== text;
 }
 
 /**
