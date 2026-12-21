@@ -1010,10 +1010,43 @@ function computeClubKey(cleanTitle, location, isShared) {
   // calendar title that gained a double space is otherwise a DIFFERENT club,
   // and a club whose key changes loses its whole standing roster.
   const norm = value => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
-  const title = norm(cleanTitle);
+  // A "topic: …" ending names this week's SUBJECT, not the program — see
+  // stripProgramTopicSuffix() below. Without this, Jane Shafter's Mondays
+  // retitled "Art Inspiration with Jane Shafter topic: Still Life" (Dec 2026)
+  // stopped matching the club's roster key and its members were never booked.
+  const title = norm(stripProgramTopicSuffix(cleanTitle));
   if (!title) return '';
   const scope = isShared ? SHARED_LOCATION_SCOPE : norm(location);
   return `${scope}::${title}`;
+}
+
+/**
+ * "… topic: Still Life" at the END of a title, and whatever joins it on
+ * (" - ", ":", "|", a comma, or just a space). Case-insensitive.
+ */
+const PROGRAM_TOPIC_SUFFIX_REGEX = /\s*(?:[-\u2013\u2014:|,]\s*)?\btopic\s*:.*$/i;
+
+/**
+ * THE WEEK'S SUBJECT IS NOT THE PROGRAM'S NAME (Dec 2026).
+ *
+ * Staff put a session's subject into its calendar title so it shows on the
+ * printed calendar and the website: "Art Inspiration with Jane Shafter topic:
+ * Mixed Media". Every date then carries a different title, and everything
+ * keyed by title — the club's standing roster above all (computeClubKey()),
+ * then Program_Settings and the leader roster through canonicalProgramTitle()
+ * (99zzc) — read each date as a brand-new program with nobody in it.
+ *
+ * So the ending from "topic:" on is taken off for those keys, and nowhere
+ * else: the calendar, the dashboard's Clean_Title, the form's date labels and
+ * the Event_ID all keep the full title, which is what keeps the subject on
+ * show and every existing registration where it is. A title that is nothing
+ * BUT the topic comes back unchanged — there is no program name to keep.
+ */
+function stripProgramTopicSuffix(title) {
+  const text = String(title === null || title === undefined ? '' : title).trim();
+  if (!text) return text;
+  const stripped = text.replace(PROGRAM_TOPIC_SUFFIX_REGEX, '').trim();
+  return stripped || text;
 }
 
 /** True when a All_Program_Sessions row's Club cell marks it a club session. */
