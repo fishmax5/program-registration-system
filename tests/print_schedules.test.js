@@ -453,8 +453,12 @@ check('website links, Canva footer and shared fonts (Max, Dec 15)', () => {
   const month = file('monthly-ashbridge-2026-12.svg').content;
   assert.ok(/Archivo Black[^>]*>WEBSITE<\/text>/.test(month) && />DONATE<\/text>/.test(month));
   assert.ok(/text-anchor="end"[^>]*>PLEASE SIGN UP FOR ALL PROGRAMS AND LUNCH IN ADVANCE<\/text>/.test(month));
-  // Weekday bar in the header face, as the phone slides' headings are.
-  assert.ok(/Archivo Black[^>]*>MONDAY<\/text>/.test(month));
+  // Weekday row as on the Canva calendars (Max, Dec 21): "Monday" in the bold
+  // body font, black, about 31px, filled like the day squares, no gap above the grid.
+  assert.ok(/font-size="3\d(\.\d+)?" font-weight="bold" text-anchor="middle" fill="#111111"[^>]*>Monday<\/text>/.test(month), 'weekday name');
+  assert.ok(!/>MONDAY<\/text>/.test(month), 'no capitals');
+  assert.ok(!month.includes('fill="#1c4a44" fill-opacity="0.82"'), 'no green bar');
+  assert.strictEqual(MONTHLY.barTop + MONTHLY.barH, MONTHLY.gridTop, 'no gap');
   // The phone header: the day at 96px in Archivo Black, the site line spaced between rules.
   const slide = built.files.find(f => /^phone-ashbridge-2026-12-14-02\.svg$/.test(f.name)).content;
   assert.ok(/font-size="96" font-family="'Archivo Black'/.test(slide) || /font-size="9\d(\.\d+)?" font-family="'Archivo Black'/.test(slide));
@@ -766,6 +770,59 @@ check('rebuild now: a new redraw token, the files marked for checking, and ordin
   assert.ok(plain.every(f => f.verify === false) && manifestOf(plain).renderAll === token);
   } finally { sandbox.printReadCalendarEvents_ = read; delete props[SETTINGS_KEY]; }
   assert.ok(/printRedrawAll: true/.test(src) && /'\*\*\/print\/print\.json'/.test(require('fs').readFileSync(require('path').join(__dirname, '../tools/print-schedules/render-print.yml'), 'utf8')));
+});
+
+// 13. TAGS STAY WHOLE (Max, Dec 21): a tag that would dangle is shortened if
+//     that fits, the box tries a little smaller, else the whole tag moves down.
+check('tags: never split; short form, then smaller text, then the next line', () => {
+  const wrap = (text, size, width, where) => Array.from(P.printWrapKeepTags_(text, size, width, true, where));
+  const whole = lines => lines.every(l => (l.match(/\[/g) || []).length === (l.match(/\]/g) || []).length);
+  // Width chosen so "[Open to" fits on the line and "All]" would not.
+  const t = '10:00–11:00 T’ai Chi 1 [Open to All]';
+  const w = P.printTextWidth_('10:00–11:00 T’ai Chi 1 [Open to', 9.5) + 1;
+  assert.deepStrictEqual(Array.from(P.printWrap_(t, 9.5, w)), ['10:00–11:00 T’ai Chi 1 [Open to', 'All]'], 'the old wrap dangles');
+  assert.deepStrictEqual(wrap(t, 9.5, w), ['10:00–11:00 T’ai Chi 1 [Open]']);
+  assert.strictEqual(P.printTagShort_('[Enrollment Closed]'), '[Closed]');
+  assert.strictEqual(P.printTagShort_('[Offsite @ Saunders House]'), '[Offsite]');
+  assert.strictEqual(P.printTagShort_('[Offsite]'), null);
+  assert.strictEqual(P.printTagShort_('[Waitlisting]'), null);
+  // No short form fits: the whole tag goes to the next line, counted as moved.
+  const t2 = '10:30–11:30 Intro to T’ai Chi [Waitlisting]';
+  const w2 = P.printTextWidth_('10:30–11:30 Intro to T’ai Chi [Wait', 9.5);
+  const moved = P.printWrapKeepTags_(t2, 9.5, w2);
+  assert.deepStrictEqual(Array.from(moved), ['10:30–11:30 Intro to T’ai Chi', '[Waitlisting]']);
+  assert.strictEqual(moved.tagsMoved, 1);
+  // A tag that fits whole on the end of its line keeps every word.
+  const t3 = '2:00–3:00 Glee Club Performance [Offsite @ Saunders House]';
+  assert.deepStrictEqual(wrap(t3, 9.5, P.printTextWidth_(t3, 9.5) + 1), [t3]);
+  // One line short of that, it is shortened to stay on the title's line.
+  assert.deepStrictEqual(wrap(t3, 9.5, P.printTextWidth_(t3, 9.5) - 5), ['2:00–3:00 Glee Club Performance [Offsite]']);
+  // The box: a size that keeps every tag on its own line is preferred to one that moves it.
+  const width = P.printTextWidth_('10:30–11:30 Intro to T’ai Chi [Waitlisting]', 10) + 0.5;
+  const fit = P.printFitCell_([{ text: t2, red: false }], width, 200, { maxSize: 10.5, minSize: 8.7 });
+  assert.ok(fit.size <= 10 && fit.size >= 9 && fit.lines.length === 1, `kept on one line at ${fit.size}`);
+  // A staff Short row for a tag ("[Waitlisting]" -> "[Waitlist]") is used first.
+  vm.runInContext("PRINT_WORDING = { short: [{ find: '[Waitlisting]', show: '[Waitlist]', low: '[waitlisting]' }], label: [], fit: [], at: {} }", sandbox);
+  try {
+    const w4 = P.printTextWidth_('10:30–11:30 Intro to T’ai Chi [Waitlist]', 9.5) + 1;
+    assert.deepStrictEqual(wrap(t2, 9.5, w4), ['10:30–11:30 Intro to T’ai Chi [Waitlist]']);
+  } finally { vm.runInContext('PRINT_WORDING = null', sandbox); }
+  // Built calendar: no tag split across lines in any day box.
+  props[SETTINGS_KEY] = JSON.stringify({ enabled: true });
+  const read = sandbox.printReadCalendarEvents_;
+  sandbox.printReadCalendarEvents_ = () => [
+    at('Ashbridge', '2027-01-05', '10:00', '11:00', 'T’ai Chi 1 [Open to All]'),
+    at('Ashbridge', '2027-01-05', '10:30', '11:30', 'T’ai Chi 2 [Enrollment Closed]'),
+    at('Ashbridge', '2027-01-05', '10:30', '11:30', 'Chair Yoga w/ Roe [Offsite @ PALM]'),
+    at('Ashbridge', '2027-01-05', '10:30', '12:00', 'Computer Tech Support w/ Gerry Hebert'),
+    at('Ashbridge', '2027-01-05', '13:00', '16:00', 'Mah Jongg Free Play (Experienced)')
+  ];
+  try {
+    const files = P.buildPrintScheduleFilesForPublish_({ force: true });
+    const svg = files.find(f => /monthly-ashbridge-2027-01\.svg$/.test(f.name)).content;
+    const texts = (svg.match(/<text[^>]*>.*?<\/text>/g) || []).map(x => x.replace(/<[^>]+>/g, ''));
+    assert.ok(texts.length && whole(texts), 'every tag whole on its line');
+  } finally { sandbox.printReadCalendarEvents_ = read; delete props[SETTINGS_KEY]; }
 });
 
 if (failures) { console.log(`${failures} failing`); process.exit(1); }

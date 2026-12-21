@@ -300,6 +300,93 @@ function printWrap_(text, size, widths, bold) {
   return lines;
 }
 
+// ----------------------------------------------------------------------------
+// Tags stay whole on their line (Max, Dec 21: "id like to keep tags and titles
+// intact on their line if possible. if a tag danlges, try reducing it (Open to
+// All -> Open, Enrollment closed -> Closed, Offsite @ PLACE -> Offsite) or
+// changing font size or put the whole tag on the next line").
+// A bracketed tag is one unit when lines are wrapped, never split partway.
+// When it does not fit on the end of a line: its short form, if that fits;
+// else the whole tag goes down to the next line. printFitCell_ then tries a
+// slightly smaller size (at most PRINT_KEEP_WHOLE_SHRINK of it, never below
+// the normal size) that keeps every tag, and then every program, on one line
+// before it settles for a moved tag or a wrapped program. Staff add short forms with a Short row whose Find is the tag,
+// brackets and all ("[Waitlisting]" -> "[Waitlist]"); those apply first.
+// ----------------------------------------------------------------------------
+const PRINT_TAG_SHORT = [
+  [/^\[\s*Open to All\s*\]$/i, '[Open]'],
+  [/^\[\s*Enrollment Closed\s*\]$/i, '[Closed]'],
+  [/^\[\s*Offsite\s*@[^\]]*\]$/i, '[Offsite]']
+];
+// How much smaller (a share of the size) a box may go to keep tags and programs whole.
+const PRINT_KEEP_WHOLE_SHRINK = 0.2;
+
+/** A tag's short form ("[Open to All]" -> "[Open]"), or null when it has none. */
+function printTagShort_(tag, where) {
+  const w = where || {};
+  const low = String(tag).trim().toLowerCase().replace(/\s+/g, ' ');
+  const rows = ((typeof PRINT_WORDING !== 'undefined' && PRINT_WORDING && PRINT_WORDING.short) || [])
+    .filter(r => String(r.find || '').trim().charAt(0) === '[' && printWordingApplies_(r, w.site, w.day));
+  for (const r of rows) {
+    if (String(r.find).trim().toLowerCase().replace(/\s+/g, ' ') === low) { r.used = true; return r.show; }
+  }
+  for (const [re, short] of PRINT_TAG_SHORT) {
+    if (re.test(String(tag).trim()) && short.toLowerCase() !== low) return short;
+  }
+  return null;
+}
+
+/** The words of `text`, with each [bracketed tag] joined into one unit. */
+function printWrapUnits_(text) {
+  const units = [];
+  let open = null;
+  String(text).split(' ').filter(w => w !== '').forEach(word => {
+    if (open !== null) {
+      open += ' ' + word;
+      if (word.indexOf(']') >= 0) { units.push({ text: open, tag: true }); open = null; }
+    } else if (word.charAt(0) === '[' && word.indexOf(']') < 0) open = word;
+    else units.push({ text: word, tag: word.charAt(0) === '[' && word.slice(-1) === ']' });
+  });
+  if (open !== null) units.push({ text: open, tag: true });
+  return units;
+}
+
+/**
+ * printWrap_, but a [tag] is never split: its short form if that fits on the
+ * line, else the whole tag on the next line. The lines array also carries
+ * tagsMoved and tagsShortened.
+ */
+function printWrapKeepTags_(text, size, widths, bold, where) {
+  const first = Array.isArray(widths) ? widths[0] : widths;
+  const rest = Array.isArray(widths) ? widths[1] : widths;
+  const fits = (t, limit) => printTextWidth_(t, size, bold) <= limit;
+  const lines = [];
+  let cur = '';
+  let moved = 0, shortened = 0;
+  const limit = () => (lines.length ? rest : first);
+  const add = word => {
+    const cand = cur ? `${cur} ${word}` : word;
+    if (cur && !fits(cand, limit())) { lines.push(cur); cur = word; }
+    else cur = cand;
+  };
+  printWrapUnits_(text).forEach(unit => {
+    if (!unit.tag) { add(unit.text); return; }
+    const cand = cur ? `${cur} ${unit.text}` : unit.text;
+    if (fits(cand, limit())) { cur = cand; return; }
+    const short = printTagShort_(unit.text, where);
+    if (short && fits(cur ? `${cur} ${short}` : short, limit())) { cur = cur ? `${cur} ${short}` : short; shortened++; return; }
+    // The whole tag on the next line, short if even a line of its own is too narrow.
+    if (cur) { lines.push(cur); cur = ''; moved++; }
+    if (fits(unit.text, limit())) cur = unit.text;
+    else if (short && fits(short, limit())) { cur = short; shortened++; }
+    else unit.text.split(' ').forEach(add);
+  });
+  if (cur || !lines.length) lines.push(cur);
+  lines.tagsMoved = moved;
+  lines.tagsShortened = shortened;
+  return lines;
+}
+
 function printEsc_(text) {
   return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
@@ -1276,9 +1363,10 @@ function printQrSvg_(text, x, y, size, ink) {
 // ----------------------------------------------------------------------------
 
 const PRINT_MONTHLY = {
-  W: 1056, H: 816, x0: 30, colW: 199, cols: 5, barTop: 166, barH: 32, gridTop: 204,
+  W: 1056, H: 816, x0: 30, colW: 199, cols: 5, barTop: 166, barH: 38, gridTop: 204,
   gridBottom: 740, footTop: 745, footH: 67, maxSize: 14.5, minSize: 8.7, floorSize: 7.5, lineH: 1.3,
-  numberW: 30, numberH: 20
+  numberW: 30, numberH: 20,
+  dayNameSize: 31.4  // the Canva calendars' weekday names
 };
 
 /** The month's weekday cells: [{ day, inMonth }] in week rows of five. */
@@ -1309,13 +1397,32 @@ function printFitCell_(labels, width, height, opts) {
   const max = o.maxSize || PRINT_MONTHLY.maxSize;
   const min = o.minSize || PRINT_MONTHLY.minSize;
   const lineH = o.lineH || PRINT_MONTHLY.lineH;
-  const wrapAll = size => printCellLines_(labels, width, size, o.reserveFirst);
+  const wrapAll = size => printCellLines_(labels, width, size, o.reserveFirst, o.where);
+  const step = size => Math.round((size - 0.1) * 10) / 10;
   // Past the usual floor, a crowded day may shrink to `floor` (flagged in the
   // manifest) so nothing spills into the next week's row.
   const floor = Math.min(min, o.floor || min);
-  for (let size = max; size >= floor - 1e-9; size = Math.round((size - 0.1) * 10) / 10) {
+  for (let size = max; size >= floor - 1e-9; size = step(size)) {
     const lines = wrapAll(size);
-    if (lines.length * size * lineH <= height) return { size, lines, fits: size >= min - 1e-9, overflow: false };
+    if (lines.length * size * lineH > height) continue;
+    // A tag that had to go down a line, or a program's line that wrapped: a
+    // little smaller may keep it whole on its line. Tags count first. Never
+    // more than PRINT_KEEP_WHOLE_SHRINK of the size, never below the normal size;
+    // the largest size with the fewest broken lines wins.
+    const broken = l => [l.tagsMoved, l.labelsWrapped];
+    const fewer = (a, b) => a[0] !== b[0] ? a[0] < b[0] : a[1] < b[1];
+    let best = { size, lines, score: broken(lines) };
+    if (best.score[0] || best.score[1]) {
+      const stop = Math.max(min, size * (1 - PRINT_KEEP_WHOLE_SHRINK));
+      for (let s2 = step(size); s2 >= stop - 1e-9; s2 = step(s2)) {
+        const l2 = wrapAll(s2);
+        if (l2.length * s2 * lineH > height) continue;
+        const score = broken(l2);
+        if (fewer(score, best.score)) best = { size: s2, lines: l2, score };
+        if (!score[0] && !score[1]) break;
+      }
+    }
+    return { size: best.size, lines: best.lines, fits: best.size >= min - 1e-9, overflow: false };
   }
   return { size: floor, lines: wrapAll(floor), fits: false, overflow: true };
 }
@@ -1442,12 +1549,27 @@ function printNoPresenter_(name) {
   return cut === words ? String(name) : [cut, tags].filter(Boolean).join(' ');
 }
 
-/** Every label's wrapped lines at `size`, the first line short of the day number. */
-function printCellLines_(labels, width, size, reserveFirst) {
+/**
+ * Every label's wrapped lines at `size`, the first line short of the day number.
+ * Tags stay whole (printWrapKeepTags_); the array also carries tagsMoved and
+ * tagsShortened, which printFitCell_ reads to pick a size. `where` is
+ * { site, day } for the wording sheet's Short rows.
+ */
+function printCellLines_(labels, width, size, reserveFirst, where) {
   const firstW = width - (reserveFirst || 0);
   const lines = [];
+  lines.tagsMoved = 0;
+  lines.tagsShortened = 0;
+  lines.labelsWrapped = 0;
   labels.forEach(label => {
-    printWrap_(label.text, size, [lines.length ? width : firstW, width]).forEach(text => lines.push({ text, red: label.red, note: label.note }));
+    // A Calendar Notes line is staff's own words and wraps as typed.
+    const wrapped = label.note
+      ? printWrap_(label.text, size, [lines.length ? width : firstW, width])
+      : printWrapKeepTags_(label.text, size, [lines.length ? width : firstW, width], true, where);
+    wrapped.forEach(text => lines.push({ text, red: label.red, note: label.note }));
+    if (!label.note && wrapped.length > 1) lines.labelsWrapped++;
+    lines.tagsMoved += wrapped.tagsMoved || 0;
+    lines.tagsShortened += wrapped.tagsShortened || 0;
   });
   return lines;
 }
@@ -1478,10 +1600,11 @@ function printFitDayItems_(items, width, height, opts) {
     .concat(more ? [{ text: `+${more} more`, red: false }] : [])
     .concat((o.notes || []).map(text => ({ text, red: false, note: true })));
   let min = plan.normal;
-  const lineCount = () => printCellLines_(labels(), width, min, o.reserveFirst).length;
+  const where = { site: o.site, day: o.day };
+  const lineCount = () => printCellLines_(labels(), width, min, o.reserveFirst, where).length;
   const fitsAt = () => lineCount() * min * L.lineH <= height;
   const result = changes => {
-    const fit = printFitCell_(labels(), width, height, { reserveFirst: o.reserveFirst, minSize: min, floor: min });
+    const fit = printFitCell_(labels(), width, height, { reserveFirst: o.reserveFirst, minSize: min, floor: min, where });
     return { size: fit.size, lines: fit.lines, fits: !fit.overflow, overflow: fit.overflow, changes };
   };
   if (fitsAt()) return result([]);
@@ -1539,7 +1662,7 @@ function printFitDayItems_(items, width, height, opts) {
     } else if (step === 'smaller text') {
       if (plan.smallest < min) {
         min = plan.smallest;
-        const fit = printFitCell_(labels(), width, height, { reserveFirst: o.reserveFirst, minSize: plan.normal, floor: min });
+        const fit = printFitCell_(labels(), width, height, { reserveFirst: o.reserveFirst, minSize: plan.normal, floor: min, where });
         if (!fit.overflow) { changes.push(`smaller text (${fit.size}px)`); break; }
         changes.push(`smaller text (${min}px)`);
       }
@@ -1884,11 +2007,20 @@ function printMonthlySvg_(plan, y, m, site, settings, layout) {
 
   const out = [];
   out.push(printMonthlyHeader_(site, y, m, look));
-  ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY'].forEach((name, i) => {
+  // The weekday row as the Canva calendars draw it (Max, Dec 21: "remove the
+  // gap between days of the week and the calendar ... match the days of the
+  // week to the original font and box fill"): "Monday" in the bold body font,
+  // black, about 31px, in squares filled like the day squares below them, and
+  // the row runs straight into the grid (barTop + barH = gridTop).
+  const dayNames = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'];
+  let daySize = PRINT_MONTHLY.dayNameSize;
+  while (daySize > 16 && dayNames.some(n => printTextWidth_(n, daySize) > L.colW - 14)) daySize = Math.round((daySize - 0.5) * 10) / 10;
+  dayNames.forEach((name, i) => {
     const x = L.x0 + i * L.colW;
-    out.push(printRect_(x + 0.5, L.barTop, L.colW - 1, L.barH, look.bar));
-    out.push(printText_(x + L.colW / 2 + 1, L.barTop + 22, name,
-      { size: 15, anchor: 'middle', fill: '#ffffff', spacing: 2, family: PRINT_HEADER_FONT, bold: false }));
+    out.push(printRect_(x, L.barTop, L.colW, L.barH, look.panel));
+    out.push(printRect_(x, L.barTop, L.colW, L.barH, 'none', printStroke_(look.grid, 1)));
+    out.push(printText_(x + L.colW / 2, L.barTop + L.barH / 2 + daySize * 0.36, printLabel_(name),
+      { size: daySize, anchor: 'middle', fill: look.ink }));
   });
 
   let gridTop = L.gridTop;
@@ -1910,7 +2042,7 @@ function printMonthlySvg_(plan, y, m, site, settings, layout) {
     const width = L.colW - 10;
     const fits = [1, 2, 3, 4, 5].map(wd => everyWeek[wd].map(printMonthlyLabel_));
     let size = 12;
-    const linesAt = s => Math.max(1, ...fits.map(labels => labels.reduce((n, l) => n + printWrap_(l, s, width).length, 0)));
+    const linesAt = s => Math.max(1, ...fits.map(labels => labels.reduce((n, l) => n + printWrapKeepTags_(l, s, width, true, { site }).length, 0)));
     while (size > 9.5 && linesAt(size) * size * L.lineH > 150) size = Math.round((size - 0.5) * 10) / 10;
     const h = Math.ceil(18 + linesAt(size) * size * L.lineH + 8);
     fits.forEach((labels, i) => {
@@ -1919,7 +2051,7 @@ function printMonthlySvg_(plan, y, m, site, settings, layout) {
       out.push(printRect_(x, gridTop, L.colW, h, H.everyWeek, printStroke_(look.grid, 1)));
       out.push(printText_(x + 5, gridTop + 13, printLabel_('EVERY WEEK · open days'), { size: 9, fill: look.labelInk, spacing: 1 }));
       const lines = [];
-      labels.forEach(l => printWrap_(l, size, width).forEach(text => lines.push({ text, red: false })));
+      labels.forEach(l => printWrapKeepTags_(l, size, width, true, { site }).forEach(text => lines.push({ text, red: false })));
       out.push(printDrawLines_(lines, size, x + 5, gridTop + 18, h - 22, { ink: look.ink }));
     });
     gridTop += h + 4;
