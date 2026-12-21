@@ -344,6 +344,10 @@ function buildCoordinatorMenu_(ui, title, role) {
       // on every write already (section 77) — this is the item for the
       // afternoon somebody has just pasted a list in and wants the number.
       .addItem('\ud83d\udc65 Add Members to the Roll (paste/upload)\u2026', menuFn_('showMemberRollImportDialog'))
+      // CoPilot's Consumer Listing onto its own hidden tab, matched to the roll
+      // (99zzw). Beside the roll's own import because it answers the same
+      // question from the county database's side: who is this person.
+      .addItem('\ud83d\udce5 Load a CoPilot Export (Excel)\u2026', menuFn_('showCoPilotImportDialog'))
       .addItem('Merge Duplicate Members Now', menuFn_('dedupeMemberRollNow'))
       // The by-hand half (99zzt): two records staff KNOW are one person — a
       // misspelling, a first name only, a guest who became a member. Never
