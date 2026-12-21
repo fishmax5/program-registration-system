@@ -876,4 +876,43 @@ check('extra pages: rows, which calendars get them, and the notes', () => {
   assert.ok(/pypdf==/.test(yml) && /print\/extra-pages\/\*\.pdf/.test(yml));
 });
 
+check('a closed day still shows what is held offsite (Max, Dec 21: Chair Yoga at the PALM)', () => {
+  const ev = [
+    allDay('Ashbridge', '2026-12-24', '2027-01-04', 'Center Closed For Winter Holidays'),
+    at('Ashbridge', '2026-12-29', '10:30', '11:30', 'Chair Yoga - offsite - at The PALM in Ardmore with Roe'),
+    at('Ashbridge', '2026-12-30', '13:00', '14:00', 'Painting [Offsite @ Library]'),
+    at('Ashbridge', '2026-12-30', '10:00', '11:00', 'Bingocize'),
+    at('Ashbridge', '2026-12-31', '10:00', '12:00', 'Cancelled: Offsite Walk')
+  ];
+  const plan = P.printSitePlan_(ev, 'Ashbridge', '2026-12-28', '2027-01-01', 'weekly');
+  assert.ok(plan.closed['2026-12-29'] && plan.closed['2026-12-30']);
+  assert.strictEqual((plan.days['2026-12-29'] || []).length, 1);
+  assert.ok(/Chair Yoga/.test(plan.days['2026-12-29'][0].title));
+  assert.strictEqual((plan.days['2026-12-30'] || []).length, 1);
+  assert.ok(/^Painting \[Offsite/.test(plan.days['2026-12-30'][0].title));
+  assert.ok(plan.dropped.some(d => /Bingocize/.test(d.raw)), 'an ordinary program on a closed day is still dropped');
+  assert.ok(!plan.days['2026-12-31'], 'a cancelled offsite program is not shown');
+  // Weekly flyer: the closure, then the program.
+  const rows = P.printWeekRows_(plan, '2026-12-28');
+  const tue = rows[1];
+  assert.strictEqual(tue.closed, true);
+  assert.strictEqual(tue.rows.length, 2);
+  assert.ok(tue.rows[0].red && /Closed/.test(tue.rows[0].title));
+  assert.ok(!tue.rows[1].red && tue.rows[1].time === '10:30–11:30' && /Chair Yoga/.test(tue.rows[1].title));
+  assert.strictEqual(rows[0].rows.length, 1, 'Monday is the closure alone');
+  // Phone slides: the closed block carries the program, and is not merged with the closed days around it.
+  const blocks = P.printPhoneDayBlocks_(plan, '2026-12-29');
+  assert.strictEqual(blocks.length, 1);
+  assert.ok(blocks[0].closed && blocks[0].rows && blocks[0].rows.length === 1);
+  const slides = P.printPhoneDaySlides_(plan, ['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01']);
+  const labels = slides.map(sl => sl.blocks.map(b => b.days.join('+'))).join(' | ');
+  assert.ok(/2026-12-29(?!\+)/.test(labels), labels);
+  // Monthly: the program prints in the closed box.
+  const files = P.printBuildScheduleFiles_(ev, '2026-12-21', {}).files;
+  const dec = files.find(f => f.name === 'monthly-ashbridge-2026-12.svg').content;
+  assert.ok(/Chair Yoga/.test(dec) && /Center Closed For Winter/.test(dec));
+  const week = files.find(f => f.name === 'weekly-ashbridge-2026-12-28.svg').content;
+  assert.ok(/Chair Yoga/.test(week) && !/Bingocize/.test(week));
+});
+
 if (failures) { console.log(`${failures} failing`); process.exit(1); }

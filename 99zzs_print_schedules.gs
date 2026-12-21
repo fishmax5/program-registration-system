@@ -899,6 +899,16 @@ function printWordingChecks_() {
 }
 
 /**
+ * A program held away from the centers, by its title ("Chair Yoga - offsite -
+ * at The PALM", "[Offsite @ PALM]"). It still runs on a day the centers are
+ * closed, so that day prints the closure AND it (Max, Dec 21: "show that the
+ * offsite chair yoga is still hapening on the weekly fliers").
+ */
+function printHeldOffsite_(raw) {
+  return /\boff-?site\b/i.test(String(raw || '')) || /chair yoga.*palm/i.test(String(raw || ''));
+}
+
+/**
  * events: [{ cal: 'Narberth'|'Ashbridge'|'Zoom', allDay, day, endDay, startMin,
  *            endMin, title, location }] — endDay is exclusive, for all-day events.
  * Returns { site, closed: {day: {text, source}}, days: {day: [item]}, held,
@@ -963,11 +973,13 @@ function printSitePlan_(events, site, fromKey, toKey, mode) {
       const item = {
         day, cal: ev.cal, allDay: !!ev.allDay, startMin: ev.allDay ? -1 : ev.startMin,
         endMin: ev.allDay ? -1 : ev.endMin, title: red ? `No ${title}` : title, key, red, site,
-        zoom: ev.cal === 'Zoom', hybrid: false, raw: String(ev.title).trim()
+        zoom: ev.cal === 'Zoom', hybrid: false, raw: String(ev.title).trim(),
+        offsite: !red && printHeldOffsite_(ev.title)
       };
       twins[twinKey] = item;
       if (!isWeekday(day)) { plan.weekend.push(item); return; }
-      if (plan.closed[day]) { if (!red) plan.dropped.push(item); return; }
+      // A closed day keeps only what is held elsewhere (printHeldOffsite_).
+      if (plan.closed[day] && !item.offsite) { if (!red) plan.dropped.push(item); return; }
       (plan.days[day] = plan.days[day] || []).push(item);
       if (!red && /\?|\btb[ad]\b|\btopic\b/i.test(item.raw)) {
         plan.checks.push({ day, title: item.raw, why: 'title still has a placeholder' });
@@ -999,7 +1011,7 @@ function printMergedPlan_(events, host, fromKey, toKey, mode) {
   };
   Object.keys(away.days).forEach(day => away.days[day].forEach(it => {
     if (it.cal !== other) return;
-    if (plan.closed[day]) { if (!it.red) plan.dropped.push(it); return; }
+    if (plan.closed[day] && !it.offsite) { if (!it.red) plan.dropped.push(it); return; }
     const list = plan.days[day] = plan.days[day] || [];
     if (it.hybrid) swapZoomTwin(list, it);
     list.push(label(it));
@@ -1782,6 +1794,7 @@ function printMonthlyCell_(x, y, w, h, cell, items, closed, notes, emptyText, lo
     let size = 14, lines;
     for (;;) {
       lines = printWrap_(closed.text, size, width - 10).map(text => ({ text, red: true }))
+        .concat(...items.map(it => printWrap_(printMonthlyLabel_(it), size, width - 10).map(text => ({ text, red: !!it.red }))))
         .concat(...dayNotes.map(n => printWrap_(n, size, width - 10).map(text => ({ text, red: false, note: true }))));
       if (size <= 9 || lines.length * size * L.lineH <= h - 26) break;
       size = Math.round((size - 0.5) * 10) / 10;
@@ -2137,11 +2150,11 @@ function printWeekRows_(plan, monday) {
   for (let i = 0; i < 5; i++) {
     const day = printAddDays_(monday, i);
     const closed = plan.closed[day];
-    const rows = closed
-      ? [{ time: 'All Day', title: closed.text, red: true }]
-      : (plan.days[day] || []).map(it => ({
+    // A closed day lists the closure, then anything still held elsewhere.
+    const rows = (closed ? [{ time: 'All Day', title: closed.text, red: true }] : [])
+      .concat((plan.days[day] || []).map(it => ({
         time: it.allDay ? 'All Day' : printItemTime_(it), title: printItemDisplay_(it, 'weekly'), red: it.red
-      }));
+      })));
     out.push({ day, closed: !!closed, rows });
   }
   return out;
@@ -2368,7 +2381,10 @@ function printPhoneDayBlocks_(plan, day) {
   if (closed) {
     const why = printPhoneClosedReason_(closed.text);
     const lines = ['Closed'].concat(why ? printWrap_(why, 38, 900) : []);
-    return [{ day, days: [day], why, closed: lines, h: S.labelH + lines.length * 50 + 20 }];
+    // Anything still held elsewhere that day goes under the closure.
+    const away = (plan.days[day] || []).map(printPhoneRow_);
+    return [{ day, days: [day], why, closed: lines, rows: away.length ? away : null,
+      h: S.labelH + lines.length * 50 + 20 + away.reduce((t, r) => t + r.h, 0) }];
   }
   const rows = (plan.days[day] || []).map(printPhoneRow_);
   if (!rows.length) return [];
@@ -2395,7 +2411,7 @@ function printPhoneDaySlides_(plan, dayKeys) {
       const monday = printMondayOf_(day);
       // Closed days in a row, for the same reason, share one block.
       const prev = cur && monday === week ? cur.blocks[cur.blocks.length - 1] : null;
-      if (prev && prev.closed && block.closed && prev.why === block.why &&
+      if (prev && prev.closed && block.closed && !prev.rows && !block.rows && prev.why === block.why &&
           printAddDays_(prev.days[prev.days.length - 1], 1) === day) {
         prev.days.push(day);
         return;
@@ -2454,7 +2470,7 @@ function printPhoneDaySlideBody_(site, slide) {
       label = `${PRINT_WEEKDAYS[printWeekday_(b.days[0])]} ${join} ${PRINT_WEEKDAYS[printWeekday_(b.days[b.days.length - 1])]}, ` +
         `${PRINT_MONTHS[a.m - 1].slice(0, 3)} ${a.d}${b.days.length === 2 ? ' and ' : '–'}${z.d}`;
     }
-    if (single && b.rows) {
+    if (single && b.rows && !b.closed) {
       const n = b.rows.filter(r => !r.red).length;
       if (n) label = `${n} program${n === 1 ? '' : 's'}`;
     }
@@ -2464,7 +2480,7 @@ function printPhoneDaySlideBody_(site, slide) {
     if (b.closed) {
       b.closed.forEach(ln => { out.push(printText_(S.left, y + 40, ln, { size: 38, fill: S.red })); y += 50; });
       y += 20;
-      return;
+      if (!b.rows) return;
     }
     b.rows.forEach(r => {
       const col = r.red ? S.red : S.ink;
@@ -2882,8 +2898,8 @@ function printScheduleTextHtml_(parts, single) {
     const kind = /week$/.test(part.id) ? 'Weekly schedule' : 'Monthly calendar';
     const days = part.days.map(day => {
       const closed = part.plan.closed[day];
-      const items = closed ? [] : (part.plan.days[day] || []);
-      const lines = closed ? [closed.text || 'Center closed']
+      const items = part.plan.days[day] || [];
+      const lines = closed ? [closed.text || 'Center closed'].concat(items.map(printTextLine_))
         : items.length ? items.map(printTextLine_) : ['No programs scheduled'];
       return `<h3>${e(printPhoneDayName_(day, true))}</h3><ul>${lines.map(l => `<li>${e(l)}</li>`).join('')}</ul>`;
     }).join('');
