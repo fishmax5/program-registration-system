@@ -110,6 +110,10 @@ const cancelled = sandbox.parseEventTitle('CANCELLED DUE TO ILLNESS: Memoir Writ
 check('a cancelled rename keeps the clean title', cancelled.cleanTitle, plain.cleanTitle);
 check('and says it is cancelled', cancelled.isCancelled, true);
 check('an ordinary title is not cancelled', plain.isCancelled, false);
+const bare = sandbox.parseEventTitle('Canceled Guided Meditation (Z) zoom');
+check('"Canceled X" with no colon is cancelled', [bare.cleanTitle, bare.isCancelled], ['Guided Meditation (Z) zoom', true]);
+const tagged = sandbox.parseEventTitle('Memoir Writing [Cancelled]');
+check('"X [Cancelled]" is cancelled and keeps the plain title', [tagged.cleanTitle, tagged.isCancelled], ['Memoir Writing', true]);
 check('a cancelled date is not offered on the form', sandbox.offeredDates(), ['2026-09-01']);
 check('a group of only cancelled dates makes no group', sandbox.groupsOfOnlyCancelled(), 0);
 

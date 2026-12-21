@@ -43,6 +43,7 @@ this.PROGRAM_SETTINGS_STAFF_COLUMNS = PROGRAM_SETTINGS_STAFF_COLUMNS;
 this.buildProgramAliasIndex = buildProgramAliasIndex;
 this.canonicalProgramTitle = canonicalProgramTitle;
 this.stripProgramStatusPrefix = stripProgramStatusPrefix;
+this.isCancelledProgramTitle = isCancelledProgramTitle;
 this.programTitleIsFiledElsewhere = programTitleIsFiledElsewhere;
 this.leaderProgramKey = leaderProgramKey;
 this.useAliasRows = function (rows) {
@@ -114,7 +115,19 @@ console.log('a status word before a colon is not the name');
 check('CANCELLED DUE TO ILLNESS:', sandbox.stripProgramStatusPrefix("CANCELLED DUE TO ILLNESS:T'ai Chi 1 - Open to All"),
   "T'ai Chi 1 - Open to All");
 check('Canceled - weather:', sandbox.stripProgramStatusPrefix('Canceled - weather: Walking Club'), 'Walking Club');
-check('no colon, no change', sandbox.stripProgramStatusPrefix('Cancelled Plans Book Club'), 'Cancelled Plans Book Club');
+// Dec 2026: "Canceled Guided Meditation (Z) zoom" (no colon) kept a Sign up
+// button on the public schedule. The bare word, a [Canceled] tag and a
+// trailing "- CANCELLED" are status words too, in either spelling.
+check('no colon: the word alone', sandbox.stripProgramStatusPrefix('Canceled Guided Meditation (Z) zoom'), 'Guided Meditation (Z) zoom');
+check('no colon: dash after the word', sandbox.stripProgramStatusPrefix('CANCELLED - Chair Yoga'), 'Chair Yoga');
+check('[Canceled] tag at the end', sandbox.stripProgramStatusPrefix('Guided Meditation [Canceled]'), 'Guided Meditation');
+check('[CANCELLED - snow] beside another tag', sandbox.stripProgramStatusPrefix('Yoga [Cap: 12] [CANCELLED - snow]'), 'Yoga [Cap: 12]');
+check('trailing - CANCELLED', sandbox.stripProgramStatusPrefix('Advanced Mah Jongg - CANCELLED'), 'Advanced Mah Jongg');
+check('trailing (Cancelled)', sandbox.stripProgramStatusPrefix('Chair Yoga (Cancelled)'), 'Chair Yoga');
+check('a word that only starts the same is not the status', sandbox.stripProgramStatusPrefix('Cancellation Policy Talk'), 'Cancellation Policy Talk');
+check('the word alone, no change', sandbox.stripProgramStatusPrefix('Cancelled'), 'Cancelled');
+check('isCancelledProgramTitle: yes', sandbox.isCancelledProgramTitle('Canceled Guided Meditation (Z) zoom'), true);
+check('isCancelledProgramTitle: no', sandbox.isCancelledProgramTitle('Guided Meditation with Eileen Abrams(Z)'), false);
 check('nothing after the colon, no change', sandbox.stripProgramStatusPrefix('CANCELLED:'), 'CANCELLED:');
 check('the cancelled date files with its program',
   sandbox.leaderProgramKey("CANCELLED DUE TO ILLNESS:T'ai Chi 1 - Open to All", 'Ashbridge'),
