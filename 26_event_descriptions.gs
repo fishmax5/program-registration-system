@@ -352,6 +352,7 @@ function rewriteEventRegistrationLinksInternal(registrySheet, showLinks) {
       formId: String(row[map['Form_ID']] || '').trim(),
       cleanTitle: String(row[map['Clean_Title']] || '').trim(),
       isGrouped: isGroupedTypeTag(row[map['Type_Tag']]),
+      noRegistration: isNoRegistrationColumnValue(row[map['No_Registration']]),
       date: d
     };
   });
@@ -360,14 +361,15 @@ function rewriteEventRegistrationLinksInternal(registrySheet, showLinks) {
   // window includes events that have already happened. Fetch that window (it
   // is the one getCalendarEventsForWindow() caches, shared with every other
   // caller in the run) but only rewrite from today forward.
-  const { start, end } = computeSyncDateRange();
+  const { start, end, ordinaryEnd } = computeSyncDateRange();
   const windowStart = parseDateKey(todayKey);
   const eventsByCalendar = getCalendarEventsForWindow(start, end);
 
   const formInfoCache = {};
   const stats = {
     scanned: 0, linksRemoved: 0, rewritten: 0, cleared: 0, unchanged: 0,
-    noForm: 0, notYetOpen: 0, calendarsSkipped: 0, triggersRemoved: 0, triggersRestored: 0
+    noForm: 0, noRegistration: 0, notSyncedYet: 0,
+    notYetOpen: 0, calendarsSkipped: 0, triggersRemoved: 0, triggersRestored: 0
   };
 
   // EVERY description write below is a calendar update. Take the watchers down
@@ -435,8 +437,10 @@ function rewriteEventRegistrationLinksInternal(registrySheet, showLinks) {
           if (!formInfo) {
             // No form on the session table (or it wouldn't open). The old links
             // still come off — a stale link to a form nobody is reading is worse
-            // than none — but there is nothing correct to put back.
-            stats.noForm++;
+            // than none — but there is nothing correct to put back. Only the
+            // case nobody meant is counted as a fault: see
+            // classifyEventWithoutForm_().
+            stats[classifyEventWithoutForm_(session, parsed, startTime, ordinaryEnd)]++;
           } else {
             updated = prependRegistrationLine(stripped.text, buildRegistrationLinkLine({
               isFixed: session.isGrouped,
@@ -499,6 +503,8 @@ function rewriteEventRegistrationLinksInternal(registrySheet, showLinks) {
     `${stats.unchanged} already correct; ${stats.triggersRestored} calendar-edit trigger(s) rebuilt` +
     (stats.notYetOpen > 0 ? `, ${stats.notYetOpen} marked "${REGISTRATION_NOT_OPEN_TEXT}"` : '') +
     (stats.noForm > 0 ? `, ⚠️ ${stats.noForm} with no form on the dashboard` : '') +
+    (stats.noRegistration > 0 ? `, ${stats.noRegistration} [${NO_REGISTRATION_TAG}] (no form by design)` : '') +
+    (stats.notSyncedYet > 0 ? `, ${stats.notSyncedYet} past the sync window (forms come when the sync reaches them)` : '') +
     (stats.calendarsSkipped > 0 ? `, ⚠️ ${stats.calendarsSkipped} calendar(s) unreadable` : '') + '.';
   log(`rewriteEventRegistrationLinks: ${summary}`);
   toastIfPossible(summary);
@@ -510,6 +516,37 @@ function rewriteEventRegistrationLinksInternal(registrySheet, showLinks) {
   }
   flushAdminDigest('Rewrite event links');
   return stats;
+}
+
+/**
+ * WHY AN UPCOMING EVENT HAS NO FORM TO LINK TO — and whether that is a fault.
+ *
+ * The rewrite reads the calendar over computeSyncDateRange()'s whole window,
+ * which reaches as far as the appointment programs' (94) — four months — while
+ * an ordinary program only gets session rows, and so forms, up to
+ * `ordinaryEnd`. Every ordinary date in that extra month therefore had no form
+ * on purpose, and so does every [No Registration] date. Counting all of those
+ * as "no form" filed an office-digest line on every calendar sync that moved a
+ * bundle date (Dec 2026: "126 upcoming event(s) … Run Sync Cal", of which
+ * ~100 were the next month and ~24 were [No Registration], and Sync Cal could
+ * fix none of them). Only `noForm` is reported to the office; the other two are
+ * counted in the summary so the numbers still add up.
+ *
+ *   'noRegistration' — the session row, or the title itself, says
+ *                      [No Registration] (a [Signing] title counts — see
+ *                      parseEventTitle()).
+ *   'notSyncedYet'   — no session row, and the date is past `ordinaryEnd`:
+ *                      the sync has not reached it yet and will build its form
+ *                      when it does.
+ *   'noForm'         — anything else: a date the sync should have a form for
+ *                      and does not, or whose form will not open.
+ *
+ * Pure — tests/rewrite_links_no_form.test.js.
+ */
+function classifyEventWithoutForm_(session, parsed, startTime, ordinaryEnd) {
+  if ((session && session.noRegistration) || (parsed && parsed.legacyNoRegistration)) return 'noRegistration';
+  if (!session && ordinaryEnd && startTime && startTime > ordinaryEnd) return 'notSyncedYet';
+  return 'noForm';
 }
 
 /**

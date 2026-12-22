@@ -92,7 +92,7 @@ Line counts are a rough guide to what you are about to load.
 | `23_reconcile_sessions.gs` | 1000 | Reconciling session times, assistance settings, club tags, No-Registration effects, and the registration horizon against the calendar. |
 | `24_calendar_groups.gs` | 646 | `buildEventGroups` / `processCalendarGroup` — grouping events into the thing that gets one form. |
 | `25_bootstrap.gs` | 561 | `bootstrapCalendars` — the sliced first import, for setups too large for one execution. |
-| `26_event_descriptions.gs` | 1126 | Stripping every registration link out of an event description and writing exactly one back. |
+| `26_event_descriptions.gs` | 1160 | Stripping every registration link out of an event description and writing exactly one back. **Dec 2026:** "🔗 Rewrite Event Links" reads the calendar as far as the appointment window (four months) while ordinary programs only have rows to `ordinaryEnd`, so an event with no form is sorted by `classifyEventWithoutForm_` — `[No Registration]` (by design), past the ordinary window with no row (not synced yet), or a real fault — and only the last is filed for the office digest. `tests/rewrite_links_no_form.test.js`. |
 
 ### Responses → the workbook (27–33)
 
