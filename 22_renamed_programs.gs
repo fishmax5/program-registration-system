@@ -70,7 +70,11 @@
  * { oldEventId: newEventId } across every session table row of that program.
  * Returns [] — the overwhelmingly common case — without writing anything.
  */
-function detectRenamedPrograms(registrySheet, groups, existingState, eventsByCalendar) {
+function detectRenamedPrograms(registrySheet, groups, existingState, eventsByCalendar, readStart) {
+  // Where this run's calendar read began (the first of the month, `20`). Rows
+  // dated before it are ones the calendar was not asked about. Optional so a
+  // caller that passes four arguments gets the window the sync itself uses.
+  if (!readStart || isNaN(new Date(readStart).getTime())) readStart = computeSyncDateRange().start;
   // CHEAPEST QUESTION FIRST. This runs on every sync, and the answer on almost
   // all of them is "nothing was renamed" — so the groups that could possibly
   // BE a rename are counted before a single sheet row is read. A sync where
@@ -121,6 +125,22 @@ function detectRenamedPrograms(registrySheet, groups, existingState, eventsByCal
       info = { titles: new Set([gone]),
         rows: info.rows.filter(r => String(r[map['Clean_Title']] || '').trim() === gone) };
     }
+    // A FORM WITH HISTORY UNDER ANOTHER NAME (Dec 2026). An appointment form
+    // is one form for good (`94`), so it collects whatever its rows were ever
+    // called: Gerry's Tuesday Tech Help form still carries September and
+    // October rows titled plain "Computer Tech Support" from before the
+    // leader's name went into the title. Those rows are history — every one
+    // of them is dated before this run's calendar read began, so the calendar
+    // can say nothing about them either way — and counting them made (c) see
+    // two programs where there is one, which turned a plain rename into a
+    // triage sweep of every booking. Set aside a title only when ALL its rows
+    // are before the read AND it is not on the calendar now; whatever is left
+    // must still be exactly one title, and only its rows move.
+    if (info.titles.size !== 1 && !isFormBundleForm_(formId)) {
+      info = setAsideHistoryTitles_(info, map, readStart,
+        title => isTitleStillLive(liveTitles, info.rows.filter(r =>
+          String(r[map['Clean_Title']] || '').trim() === title), map, title));
+    }
     if (info.titles.size !== 1) return;
     const oldTitle = Array.from(info.titles)[0];
     if (normalizeNameKey(oldTitle) === normalizeNameKey(group.cleanTitle)) return;
@@ -164,6 +184,31 @@ function detectRenamedPrograms(registrySheet, groups, existingState, eventsByCal
     });
   });
   return renames;
+}
+
+/**
+ * Pure. { titles, rows } of one form → the same with every HISTORY title set
+ * aside: a title all of whose rows are dated before `readStart` and that
+ * `isLive(title)` says is not on the calendar now. A row with no readable date
+ * counts as recent, so a title is only set aside on evidence. Returns `info`
+ * itself when nothing is set aside, so the caller's (c) sees what it always did.
+ */
+function setAsideHistoryTitles_(info, map, readStart, isLive) {
+  const startMs = readStart ? new Date(readStart).getTime() : NaN;
+  if (!info || !isFinite(startMs)) return info;
+  const titleOf = row => String(row[map['Clean_Title']] || '').trim();
+  const history = Array.from(info.titles).filter(title => {
+    const rows = info.rows.filter(row => titleOf(row) === title);
+    if (rows.length === 0) return false;
+    const allBefore = rows.every(row => {
+      const date = coerceDate(row[map['Event_Date']]);
+      return !!date && !isNaN(date.getTime()) && date.getTime() < startMs;
+    });
+    return allBefore && !isLive(title);
+  });
+  if (history.length === 0) return info;
+  const kept = new Set(Array.from(info.titles).filter(title => history.indexOf(title) === -1));
+  return { titles: kept, rows: info.rows.filter(row => kept.has(titleOf(row))) };
 }
 
 /** { calendarId: Set(cleanTitle) } for every calendar that could actually be read this run. */
