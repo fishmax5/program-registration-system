@@ -117,9 +117,9 @@ function duplicateRegistrationMealMode(requested) {
 
 /** MENU ENTRY: show what looks like a duplicate, and collapse what is ticked. */
 function showDuplicateRegistrationsDialog() {
-  // Gated in both places, like the deletion dialog beside it: the dialog calls
-  // collapseDuplicateRegistrationGroups() directly, and a menu function is
-  // callable by name whether or not the menu drew it.
+  // Open to whoever can open the workbook (Dec 2026): the name is no longer on
+  // ADMIN_GATED_ACTIONS (01), so this check passes for everyone. It stays at
+  // the call site so re-gating is one line in 01, not an edit here.
   if (!requireAuthorizedAdmin('Collapse Duplicate Registrations')) return;
   if (isBootstrapActive()) {
     toastIfPossible(bootstrapBusyMessage());
@@ -401,7 +401,10 @@ function mergeRegistrantRow(kept, absorbed, map, mealMode) {
  * Returns a human-readable summary for the dialog to show.
  */
 function collapseDuplicateRegistrationGroups(groupKeys, mealMode) {
-  if (!isAuthorizedAdmin()) {
+  // No admin check (Dec 2026): anyone who can open the workbook may fold what
+  // they ticked. Re-gate by adding the action back to ADMIN_GATED_ACTIONS (01)
+  // and asking isAdminGatedAction() here before isAuthorizedAdmin().
+  if (isAdminGatedAction('Collapse Duplicate Registrations') && !isAuthorizedAdmin()) {
     return '⚠️ Collapsing duplicate registrations is an admin action — ask an admin to run it.';
   }
   const wanted = new Set((groupKeys || []).map(k => String(k || '').trim()).filter(Boolean));

@@ -31,6 +31,7 @@ this.mergeRegistrantRow = mergeRegistrantRow;
 this.pickSurvivingRegistrantRow = pickSurvivingRegistrantRow;
 this.describeDuplicateRegistrationGroup = describeDuplicateRegistrationGroup;
 this.buildDuplicateRegistrationsHtml = buildDuplicateRegistrationsHtml;
+this.isAdminGatedAction = isAdminGatedAction;
 `, sandbox, { filename: 'program.gs' });
 
 let failures = 0;
@@ -171,6 +172,14 @@ const html = sandbox.buildDuplicateRegistrationsHtml([{
 }]);
 checkTrue('a name cannot end the page mid-sentence', html.indexOf('<script>alert(1)') === -1);
 checkTrue('...and neither can a row description', html.indexOf('<b>x</b>') === -1);
+
+// ---------------------------------------------------------------------------
+// Anyone may fold duplicates (Dec 2026): the action is not admin-gated.
+// ---------------------------------------------------------------------------
+checkTrue('Collapse Duplicate Registrations is open to everyone',
+  sandbox.isAdminGatedAction('Collapse Duplicate Registrations') === false);
+checkTrue('...while deleting registrations is still gated',
+  sandbox.isAdminGatedAction('Delete Registrations') === true);
 
 console.log(failures === 0 ? '\nAll duplicate registration checks passed.' : `\n${failures} check(s) failed.`);
 process.exit(failures === 0 ? 0 : 1);

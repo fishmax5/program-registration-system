@@ -76,10 +76,11 @@ const ADMIN_GATED_ACTIONS = [
   'Cancel In-Place Rebuild',
   'Cleanup Never-Policy Forms',
   'Delete Registrations',
-  // Folds two registrant rows into one and removes the extra. Every answer is
-  // carried onto the row that stays (section 83), but a row is still gone
-  // afterwards and nothing in this workbook puts it back.
-  'Collapse Duplicate Registrations',
+  // 'Collapse Duplicate Registrations' (85) is deliberately NOT here any more
+  // (Dec 2026, Max: "allow anyone to run the func"). It only folds rows that
+  // the person pressing it ticked, every mark, meal and note is carried onto
+  // the row that stays, and the dialog lists each pair first — so the desk
+  // that spots a doubled name can fix it without finding an admin account.
   // Edits registrant rows and removes them in bulk (99v).
   'Edit Registrations',
   // Structural: tabs merged away, the whole workbook imported from scratch.
