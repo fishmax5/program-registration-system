@@ -81,7 +81,10 @@ function detectRenamedPrograms(registrySheet, groups, existingState, eventsByCal
   // every group is already known costs one filter over an in-memory array.
   const unknown = groups.filter(group =>
     !group.noRegistration && !existingState.groupFormMap[group.groupKey]);
-  if (unknown.length === 0) return [];
+  // A program with NO FORM ([No Registration]) has no thread to hold on to,
+  // so it is asked a different question — see detectFormlessRenames_().
+  const formless = formlessRenameBuckets_(groups, existingState);
+  if (unknown.length === 0 && formless.length === 0) return [];
 
   const headers = HEADERS.All_Program_Sessions;
   const map = getIndexMap(headers);
@@ -181,6 +184,178 @@ function detectRenamedPrograms(registrySheet, groups, existingState, eventsByCal
       locations: collectRenameLocations_(candidate.rows, map),
       idMap,
       rowCount: Object.keys(idMap).length
+    });
+  });
+  return renames.concat(detectFormlessRenames_(rows, map, formless, liveTitles, readStart, existingState, renames));
+}
+
+// ============================================================================
+// 4e-ii. A RENAMED PROGRAM WITH NO FORM  (Dec 2026)
+// ============================================================================
+//
+// Everything above finds a rename through the program's FORM: the form
+// survives a title change, so it is the thread from the old name to the new.
+// A [No Registration] program has no form — Friday T'ai Chi is invitation
+// only, its regulars booked by its standing list (`41`) — so it was never
+// considered at all, and renaming one on the calendar was a triage sweep of
+// every booking it had, with the standing list left under the old club key.
+// Rosie asked for "Friday T'ai Chi (Winter)" to lose its season (Dec 25), and
+// that was eighty bookings.
+//
+// WITHOUT A FORM, THE EVIDENCE IS THE DATES. A rename leaves every session
+// where it was: the same calendar, the same days, the same start times, only
+// the words changed. So a formless title is read as renamed to a new one when
+// ALL of these hold, and otherwise nothing happens and it behaves as before:
+//
+//   a. The new title has no form either, and none of its dates on that
+//      calendar from the start of this read are on the session table yet.
+//   b. The old title's rows on that calendar have no form, and every one of
+//      them from the start of this read sits on a date — at the same start
+//      time — that the new title now holds. Past rows come along, as above.
+//   c. At least TWO such dates. One date is a one-off replaced by another
+//      one-off (a book club moving to its next book), not a renamed series.
+//   d. The old title is gone from every calendar we could read.
+//   e. The old title is claimed by exactly one new title, and was not already
+//      renamed through its form.
+//
+// Several old titles may go to ONE new title — "Friday T'ai Chi (Winter)" and
+// "(Spring)" both becoming "Friday T'ai Chi with Rosie" — and each is its own
+// rename onto the same name. renameClubRosterKeys() leaves a person alone
+// rather than put them on the new roster twice.
+// ============================================================================
+
+/**
+ * The formless groups worth asking about, bucketed per calendar and new title:
+ * [{ calendarId, newTitle, sessions: [{ dateKey, minutes }] }]. Only a bucket
+ * none of whose dates are on the session table yet — a program that already
+ * has rows under its name is not new, and cannot be anybody's rename.
+ */
+function formlessRenameBuckets_(groups, existingState) {
+  const eventIds = (existingState && existingState.eventIds) || new Set();
+  const buckets = {};
+  (groups || []).forEach(group => {
+    if (!group.noRegistration) return;
+    (group.sessions || []).forEach(session => {
+      if (!session || !session.event || !session.calendarId) return;
+      const start = session.event.getStartTime();
+      const dateKey = formatDateKey(start);
+      const key = `${session.calendarId}|${normalizeNameKey(group.cleanTitle)}`;
+      if (!buckets[key]) {
+        buckets[key] = { calendarId: session.calendarId, newTitle: group.cleanTitle, sessions: [], known: false };
+      }
+      if (eventIds.has(computeEventId(session.calendarId, group.cleanTitle, dateKey))) buckets[key].known = true;
+      buckets[key].sessions.push({ dateKey, minutes: start.getHours() * 60 + start.getMinutes() });
+    });
+  });
+  return Object.keys(buckets).map(key => buckets[key]).filter(bucket => !bucket.known && bucket.sessions.length > 0);
+}
+
+/** Minutes past midnight of a row's Event_Date, or null when it carries no time. */
+function rowStartMinutes_(row, map) {
+  const date = coerceDate(row[map['Event_Date']]);
+  if (!date || isNaN(date.getTime())) return null;
+  const minutes = date.getHours() * 60 + date.getMinutes();
+  return minutes === 0 ? null : minutes;
+}
+
+/**
+ * Renames found by DATES for programs with no form, in the shape the form
+ * path returns. `formRenames` are the ones already found through a form, whose
+ * old titles are not offered twice.
+ */
+function detectFormlessRenames_(rows, map, buckets, liveTitles, readStart, existingState, formRenames) {
+  if (!buckets || buckets.length === 0) return [];
+  const startMs = readStart ? new Date(readStart).getTime() : NaN;
+  if (!isFinite(startMs)) return [];
+  const titleOf = row => String(row[map['Clean_Title']] || '').trim();
+  const sourceOf = row => String(row[map['Calendar_Source']] || '').trim();
+  const formOf = row => String(row[map['Form_ID']] || '').trim();
+  const inRead = row => {
+    const date = coerceDate(row[map['Event_Date']]);
+    // No readable date counts as recent, so it has to be covered too.
+    return !date || isNaN(date.getTime()) || date.getTime() >= startMs;
+  };
+  const alreadyRenamed = new Set((formRenames || []).map(r => normalizeNameKey(r.oldTitle)));
+  const eventIds = (existingState && existingState.eventIds) || new Set();
+
+  // calendar|oldTitleKey -> { oldTitle, rows }
+  const byOld = {};
+  rows.forEach(row => {
+    const title = titleOf(row);
+    const source = sourceOf(row);
+    if (!title || !source) return;
+    const key = `${source}|${normalizeNameKey(title)}`;
+    if (!byOld[key]) byOld[key] = { calendarId: source, oldTitle: title, rows: [] };
+    byOld[key].rows.push(row);
+  });
+
+  const candidates = [];
+  const claims = {};
+  buckets.forEach(bucket => {
+    const newKey = normalizeNameKey(bucket.newTitle);
+    const minutesByDate = {};
+    bucket.sessions.forEach(s => {
+      if (!minutesByDate[s.dateKey]) minutesByDate[s.dateKey] = new Set();
+      minutesByDate[s.dateKey].add(s.minutes);
+    });
+    Object.keys(byOld).forEach(key => {
+      const info = byOld[key];
+      if (info.calendarId !== bucket.calendarId) return;
+      const oldKey = normalizeNameKey(info.oldTitle);
+      if (oldKey === newKey || alreadyRenamed.has(oldKey)) return;
+      // (b) no form anywhere on the old title's rows.
+      if (info.rows.some(row => formOf(row))) return;
+      const current = info.rows.filter(inRead);
+      // (c) a series, not a one-off.
+      if (current.length < 2) return;
+      // (b) every current row is on one of the new title's dates and times.
+      const covered = current.every(row => {
+        const date = coerceDate(row[map['Event_Date']]);
+        if (!date || isNaN(date.getTime())) return false;
+        const times = minutesByDate[formatDateKey(date)];
+        if (!times) return false;
+        const minutes = rowStartMinutes_(row, map);
+        return minutes === null || times.has(minutes);
+      });
+      if (!covered) return;
+      // (d) gone from the calendar.
+      if (isTitleStillLive(liveTitles, info.rows, map, info.oldTitle)) {
+        log(`"${bucket.newTitle}" holds the dates of "${info.oldTitle}", but "${info.oldTitle}" is still on ` +
+          `the calendar — treating them as two programs, not a rename.`);
+        return;
+      }
+      claims[key] = (claims[key] || 0) + 1;
+      candidates.push({ key, oldTitle: info.oldTitle, newTitle: bucket.newTitle, rows: info.rows });
+    });
+  });
+
+  const renames = [];
+  candidates.forEach(candidate => {
+    // (e) one old title, one new one.
+    if (claims[candidate.key] > 1) {
+      log(`⚠️ More than one new program holds the dates of "${candidate.oldTitle}" — not treating any of ` +
+        `them as its rename.`);
+      return;
+    }
+    const idMap = buildRenameIdMap(candidate, map);
+    if (!idMap) return;
+    // (a) a new Event_ID already on the table would be two rows for one session.
+    const clash = Object.keys(idMap).some(oldId => eventIds.has(idMap[oldId]) && idMap[oldId] !== oldId);
+    if (clash) {
+      log(`⚠️ Renaming "${candidate.oldTitle}" to "${candidate.newTitle}" would land on sessions already on ` +
+        `the table — leaving it alone.`);
+      return;
+    }
+    renames.push({
+      formId: '',
+      oldTitle: candidate.oldTitle,
+      newTitle: candidate.newTitle,
+      // No form to retitle, so nothing to force through the import.
+      groupKey: '',
+      locations: collectRenameLocations_(candidate.rows, map),
+      idMap,
+      rowCount: Object.keys(idMap).length,
+      formless: true
     });
   });
   return renames;
@@ -668,7 +843,15 @@ function renameClubRosterKeys(ss, renames) {
   const rows = readClubMemberRows(sheet);
   if (rows.length === 0) return;
 
+  // A PERSON IS ON A ROSTER ONCE. Two seasons renamed onto one name (4e-ii)
+  // would otherwise put every regular on the new roster twice; the second row
+  // is left where it was, under a key no session matches any more.
+  const memberKey = (clubKey, row) =>
+    `${clubKey}|${normalizeNameKey(row[map['Name']])}|${String(row[map['Person_Type']] || '').trim().toLowerCase()}`;
+  const onRoster = new Set(rows.map(row => memberKey(String(row[map['Club_Key']] || '').trim(), row)));
+
   let changed = 0;
+  let skipped = 0;
   rows.forEach(row => {
     const stored = String(row[map['Club_Key']] || '').trim();
     if (!stored) return;
@@ -680,13 +863,20 @@ function renameClubRosterKeys(ss, renames) {
       // built it.
       for (const isShared of [false, true]) {
         if (computeClubKey(rename.oldTitle, location, isShared) !== stored) continue;
-        row[map['Club_Key']] = computeClubKey(rename.newTitle, location, isShared);
+        const newKey = computeClubKey(rename.newTitle, location, isShared);
+        if (onRoster.has(memberKey(newKey, row))) { skipped++; return; }
+        onRoster.add(memberKey(newKey, row));
+        row[map['Club_Key']] = newKey;
         row[map['Club']] = rename.newTitle;
         changed++;
         return;
       }
     }
   });
+  if (skipped > 0) {
+    log(`Renamed program(s): ${skipped} club roster row(s) left under the old name — that person is already ` +
+      `on the new roster.`);
+  }
   if (changed > 0) {
     renderClubMembersSheet(rows);
     log(`Renamed program(s): moved ${changed} club roster row(s) onto the new club key.`);
