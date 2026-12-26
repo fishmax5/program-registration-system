@@ -212,6 +212,11 @@ function detectRenamedPrograms(registrySheet, groups, existingState, eventsByCal
 //   b. The old title's rows on that calendar have no form, and every one of
 //      them from the start of this read sits on a date — at the same start
 //      time — that the new title now holds. Past rows come along, as above.
+//      A row ticked No_Registration counts as having no form even when its
+//      Form_ID cell still names one: that is the form it had BEFORE the tag
+//      took it down, closed and read by nobody. Friday T'ai Chi's winter rows
+//      kept theirs (Dec 16, "form down"), and the first rename on Dec 25
+//      triaged Jan 8's ten regulars because of it.
 //   c. At least TWO such dates. One date is a one-off replaced by another
 //      one-off (a book club moving to its next book), not a renamed series.
 //   d. The old title is gone from every calendar we could read.
@@ -270,6 +275,9 @@ function detectFormlessRenames_(rows, map, buckets, liveTitles, readStart, exist
   const titleOf = row => String(row[map['Clean_Title']] || '').trim();
   const sourceOf = row => String(row[map['Calendar_Source']] || '').trim();
   const formOf = row => String(row[map['Form_ID']] || '').trim();
+  // A form that a [No Registration] tag took down is not a form any more.
+  const hasLiveForm = row => !!formOf(row) &&
+    !(map['No_Registration'] !== undefined && isNoRegistrationColumnValue(row[map['No_Registration']]));
   const inRead = row => {
     const date = coerceDate(row[map['Event_Date']]);
     // No readable date counts as recent, so it has to be covered too.
@@ -304,7 +312,7 @@ function detectFormlessRenames_(rows, map, buckets, liveTitles, readStart, exist
       const oldKey = normalizeNameKey(info.oldTitle);
       if (oldKey === newKey || alreadyRenamed.has(oldKey)) return;
       // (b) no form anywhere on the old title's rows.
-      if (info.rows.some(row => formOf(row))) return;
+      if (info.rows.some(hasLiveForm)) return;
       const current = info.rows.filter(inRead);
       // (c) a series, not a one-off.
       if (current.length < 2) return;

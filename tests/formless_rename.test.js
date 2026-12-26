@@ -81,6 +81,7 @@ function row(title, date, opts) {
   r[map['Event_Date']] = date;
   r[map['Event_ID']] = computeEventId(opts.cal || CAL, title, formatDateKey(date));
   r[map['Form_ID']] = opts.form || '';
+  if (opts.noRegCell !== undefined) r[map['No_Registration']] = opts.noRegCell;
   r[map['Calendar_Source']] = opts.cal || CAL;
   r[map['Location']] = 'Ashbridge';
   return r;
@@ -142,6 +143,18 @@ check('a different start time refuses',
 
 sandbox.__rows = winterDates.map(d => row(WINTER, d, { form: 'FORM1' }));
 check('an old title with a form is left to the form path',
+  detectRenamedPrograms(null, [group(NEW, winterDates)], stateOf(sandbox.__rows), {}, readStart).length, 0);
+
+// The real Friday rows: [No Registration] since Dec 16, but each still names
+// the form it had before the tag took it down. That form is retired.
+sandbox.__rows = winterDates.map(d => row(WINTER, d, { form: 'FORM1', noRegCell: true }));
+renames = detectRenamedPrograms(null, [group(NEW, winterDates)], stateOf(sandbox.__rows), {}, readStart);
+check('a form retired by [No Registration] does not stop the rename', renames.map(r => r.oldTitle), [WINTER]);
+sandbox.__rows = winterDates.map(d => row(WINTER, d, { form: 'FORM1', noRegCell: 'TRUE' }));
+check('the tick read off the sheet as text counts too',
+  detectRenamedPrograms(null, [group(NEW, winterDates)], stateOf(sandbox.__rows), {}, readStart).length, 1);
+sandbox.__rows = winterDates.map((d, i) => row(WINTER, d, { form: 'FORM1', noRegCell: i === 0 ? false : true }));
+check('one row still taking registration keeps it on the form path',
   detectRenamedPrograms(null, [group(NEW, winterDates)], stateOf(sandbox.__rows), {}, readStart).length, 0);
 
 sandbox.__rows = winterDates.map(d => row(WINTER, d)).concat([row(NEW, winterDates[0])]);
